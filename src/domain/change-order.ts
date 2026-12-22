@@ -25,3 +25,14 @@ export function totalOf(lines: readonly Amounts[]): Amounts {
     { priceMinor: 0, budgetMinutes: 0 },
   );
 }
+
+/**
+ * The terms that would cover an item's overrun: the hours past the budget, rounded up to whole hours, at the
+ * hourly price the item was sold for.
+ */
+export function coverOverrun(item: Amounts, expectedMinutes: number): Amounts | null {
+  const excess = expectedMinutes - item.budgetMinutes;
+  if (excess <= 0) return null;
+  const budgetMinutes = Math.ceil(excess / 60) * 60;
+  return { budgetMinutes, priceMinor: Math.round((item.priceMinor / item.budgetMinutes) * budgetMinutes) };
+}

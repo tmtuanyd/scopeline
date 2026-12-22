@@ -1,8 +1,9 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
-import { canRevise, canTransition, totalOf, type Amounts, type ChangeOrderStatus } from "@/domain/change-order";
+import { canRevise, canTransition, coverOverrun, totalOf, type Amounts, type ChangeOrderStatus } from "@/domain/change-order";
 import { AppError } from "@/domain/errors";
+import { expectedMinutes, forecastScope } from "@/domain/forecast";
 import type * as s from "@/domain/schemas";
 import type { ClientActor, StaffActor } from "@/server/actor";
 import { authorize } from "@/server/authorize";
@@ -11,6 +12,7 @@ import { lockFor } from "@/server/db/locks";
 import { changeOrderLines, changeOrders, changeOrderVersions, requests, scopeItems } from "@/server/db/schema";
 import { listAudit, recordAudit, type AuditRow } from "./audit";
 import { findActiveProject } from "./projects";
+import { loadScope } from "./usage";
 
 type VersionRow = typeof changeOrderVersions.$inferSelect;
 export type ChangeOrderLine = Amounts & { id: string; scopeItemId: string | null; title: string };
@@ -52,28 +54,60 @@ export async function getChangeOrder(actor: StaffActor, changeOrderId: string): 
 
 const MAX_CHANGE_ORDERS = 100;
 
+type Draft = z.output<typeof s.createChangeOrderInput> & { lines: (Amounts & { scopeItemId: string | null; title: string })[] };
+
+async function insertDraft(tx: Tx, actor: StaffActor, { projectId, title, reason, requestId, lines }: Draft): Promise<{ id: string }> {
+  await findActiveProject(tx, projectId);
+  await lockFor(tx, `numbering:${projectId}`);
+  const [last] = await tx.select({ number: sql<number>`coalesce(max(${changeOrders.number}), 0)` }).from(changeOrders).where(eq(changeOrders.projectId, projectId));
+  const number = (last?.number ?? 0) + 1;
+  if (number > MAX_CHANGE_ORDERS) throw new AppError("conflict", `A project can hold ${MAX_CHANGE_ORDERS} change orders.`);
+  const [order] = await tx.insert(changeOrders).values({ orgId: actor.orgId, projectId, number }).returning({ id: changeOrders.id });
+  if (!order) throw new AppError("internal", "The change order was not saved.");
+  await insertVersion(tx, actor, { projectId, changeOrderId: order.id, version: 1, title, reason, internalNote: "" }, lines);
+  if (requestId !== null) {
+    const claimed = await tx
+      .update(requests)
+      .set({ status: "change_order", changeOrderId: order.id })
+      .where(and(eq(requests.id, requestId), eq(requests.projectId, projectId), eq(requests.status, "open")))
+      .returning({ id: requests.id });
+    if (claimed.length === 0) throw new AppError("conflict", "Someone has already dealt with this request.");
+  }
+  await recordAudit(tx, actor, { action: "change_order.drafted", projectId, changeOrderId: order.id, detail: { number, version: 1, title } });
+  return order;
+}
+
+type NewVersion = Pick<VersionRow, "projectId" | "changeOrderId" | "version" | "title" | "reason" | "internalNote">;
+
+async function insertVersion(tx: Tx, actor: StaffActor, version: NewVersion, lines: Draft["lines"]): Promise<void> {
+  const [row] = await tx.insert(changeOrderVersions).values({ ...version, orgId: actor.orgId }).returning({ id: changeOrderVersions.id });
+  if (!row) throw new AppError("internal", "The new version was not saved.");
+  await insertLines(tx, actor, row.id, lines);
+}
+
+async function insertLines(tx: Tx, actor: StaffActor, versionId: string, lines: Draft["lines"]): Promise<void> {
+  if (lines.length === 0) return;
+  await tx.insert(changeOrderLines).values(
+    lines.map(({ scopeItemId, title, priceMinor, budgetMinutes }, position) => ({ orgId: actor.orgId, versionId, position, scopeItemId, title, priceMinor, budgetMinutes })),
+  );
+}
+
 export async function createChangeOrder(actor: StaffActor, input: z.output<typeof s.createChangeOrderInput>): Promise<{ id: string }> {
   authorize(actor, "change_order:draft");
+  return withActor(actor, (tx) => insertDraft(tx, actor, { ...input, lines: [] }));
+}
+
+/** Drafts a change order that would cover a scope item's forecast overrun, ready to be explained and sent. */
+export async function draftForOverrun(actor: StaffActor, input: z.output<typeof s.scopeItemRef>): Promise<{ id: string }> {
+  authorize(actor, "change_order:draft");
   return withActor(actor, async (tx) => {
-    const { projectId, title, reason, requestId } = input;
-    await findActiveProject(tx, projectId);
-    await lockFor(tx, `numbering:${projectId}`);
-    const [last] = await tx.select({ number: sql<number>`coalesce(max(${changeOrders.number}), 0)` }).from(changeOrders).where(eq(changeOrders.projectId, projectId));
-    const number = (last?.number ?? 0) + 1;
-    if (number > MAX_CHANGE_ORDERS) throw new AppError("conflict", `A project can hold ${MAX_CHANGE_ORDERS} change orders.`);
-    const [order] = await tx.insert(changeOrders).values({ orgId: actor.orgId, projectId, number }).returning({ id: changeOrders.id });
-    if (!order) throw new AppError("internal", "The change order was not saved.");
-    await tx.insert(changeOrderVersions).values({ orgId: actor.orgId, projectId, changeOrderId: order.id, version: 1, title, reason });
-    if (requestId !== null) {
-      const claimed = await tx
-        .update(requests)
-        .set({ status: "change_order", changeOrderId: order.id })
-        .where(and(eq(requests.id, requestId), eq(requests.projectId, projectId), eq(requests.status, "open")))
-        .returning({ id: requests.id });
-      if (claimed.length === 0) throw new AppError("conflict", "Someone has already dealt with this request.");
-    }
-    await recordAudit(tx, actor, { action: "change_order.drafted", projectId, changeOrderId: order.id, detail: { number, version: 1, title } });
-    return order;
+    const [found] = await tx.select({ projectId: scopeItems.projectId }).from(scopeItems).where(eq(scopeItems.id, input.scopeItemId));
+    const item = found && (await loadScope(tx, [found.projectId])).find((row) => row.id === input.scopeItemId);
+    if (!item) throw new AppError("not_found", "This scope item does not exist.");
+    const terms = coverOverrun(item, expectedMinutes(item, forecastScope(item)));
+    if (!terms) throw new AppError("conflict", "This item is forecast to stay within its budget.");
+    const title = `Extra work on ${item.title.toLowerCase()}`;
+    return insertDraft(tx, actor, { projectId: item.projectId, title, reason: "", requestId: null, lines: [{ ...terms, scopeItemId: item.id, title }] });
   });
 }
 
@@ -105,9 +139,7 @@ export async function saveDraft(actor: StaffActor, input: z.output<typeof s.save
     }
     await tx.update(changeOrderVersions).set({ title: input.title, reason: input.reason, internalNote: input.internalNote }).where(eq(changeOrderVersions.id, version.id));
     await tx.delete(changeOrderLines).where(eq(changeOrderLines.versionId, version.id));
-    if (input.lines.length > 0) {
-      await tx.insert(changeOrderLines).values(input.lines.map((line, position) => ({ ...line, position, orgId: actor.orgId, versionId: version.id })));
-    }
+    await insertLines(tx, actor, version.id, input.lines);
   });
 }
 
@@ -158,16 +190,7 @@ export async function reviseChangeOrder(actor: StaffActor, input: z.output<typeo
     if (!order) throw new AppError("not_found", "This change order does not exist.");
     if (!canRevise(order.current.status)) throw new AppError("conflict", STATUS_CONFLICT[order.current.status]);
     const { title, reason, internalNote, version, lines } = order.current;
-    const [next] = await tx
-      .insert(changeOrderVersions)
-      .values({ orgId: actor.orgId, projectId: order.projectId, changeOrderId: order.id, version: version + 1, title, reason, internalNote })
-      .returning({ id: changeOrderVersions.id });
-    if (!next) throw new AppError("internal", "The new version was not saved.");
-    if (lines.length > 0) {
-      await tx.insert(changeOrderLines).values(
-        lines.map(({ scopeItemId, title: lineTitle, priceMinor, budgetMinutes }, position) => ({ orgId: actor.orgId, versionId: next.id, position, scopeItemId, title: lineTitle, priceMinor, budgetMinutes })),
-      );
-    }
+    await insertVersion(tx, actor, { projectId: order.projectId, changeOrderId: order.id, version: version + 1, title, reason, internalNote }, lines);
     await recordAudit(tx, actor, { action: "change_order.drafted", projectId: order.projectId, changeOrderId: order.id, detail: { number: order.number, version: version + 1, title } });
   });
 }

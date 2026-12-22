@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyMove, isNoop, withPending, type BoardTask } from "./board";
-import { canRevise, canTransition, totalOf } from "./change-order";
+import { applyMove, isNoop, moveOnto, withPending, type BoardTask } from "./board";
+import { canRevise, canTransition, coverOverrun, totalOf } from "./change-order";
 import { formatHours, parseDuration } from "./duration";
 import { assessScope, emptyEstimates, forecastMargin, forecastScope, summariseProject, type ScopeUsage } from "./forecast";
 import { formatMoney, parseMoney, toMoneyInput } from "./money";
@@ -95,6 +95,19 @@ describe("board moves", () => {
     expect(ids(afterFirstFails, "todo")).toEqual(["a"]);
     expect(ids(afterFirstFails, "done")).toEqual(["b"]);
   });
+  it("drops onto a card from above, from below and from another column", () => {
+    const three: BoardTask[] = [...board.slice(0, 2), { id: "d", status: "todo" }, { id: "c", status: "doing" }];
+    const after = (taskId: string, target: Parameters<typeof moveOnto>[2]) => {
+      const move = moveOnto(three, taskId, target);
+      return move && applyMove(three, move);
+    };
+    expect(ids(after("a", { taskId: "b" }) ?? [], "todo")).toEqual(["b", "a", "d"]);
+    expect(ids(after("a", { taskId: "d" }) ?? [], "todo")).toEqual(["b", "d", "a"]);
+    expect(ids(after("d", { taskId: "a" }) ?? [], "todo")).toEqual(["d", "a", "b"]);
+    expect(ids(after("a", { taskId: "c" }) ?? [], "doing")).toEqual(["a", "c"]);
+    expect(ids(after("a", { column: "done" }) ?? [], "done")).toEqual(["a"]);
+    expect(after("a", { taskId: "a" })).toBeNull();
+  });
   it("recognises a drop in the same place", () => {
     expect(isNoop(board, { taskId: "a", status: "todo", beforeId: "b" })).toBe(true);
     expect(isNoop(board, { taskId: "a", status: "todo", beforeId: null })).toBe(false);
@@ -117,6 +130,11 @@ describe("rules", () => {
   });
   it("adds up lines", () => {
     expect(totalOf([{ priceMinor: 100, budgetMinutes: 30 }, { priceMinor: 250, budgetMinutes: 60 }])).toEqual({ priceMinor: 350, budgetMinutes: 90 });
+  });
+  it("prices an overrun at the rate the item was sold for", () => {
+    const item = { priceMinor: 12_000_00, budgetMinutes: 80 * 60 };
+    expect(coverOverrun(item, 109.2 * 60)).toEqual({ budgetMinutes: 30 * 60, priceMinor: 4_500_00 });
+    expect(coverOverrun(item, 80 * 60)).toBeNull();
   });
   it("applies plan limits", () => {
     expect(hasRoom(PLANS.solo, "activeProjects", 2)).toBe(true);

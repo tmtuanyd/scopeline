@@ -8,9 +8,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  // Only the Docker image needs the standalone server; `next start` and Vercel do not.
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   poweredByHeader: false,
-  typedRoutes: false,
   headers: async () => [{ source: "/:path*", headers: securityHeaders }],
 };
 

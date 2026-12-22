@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. One idea runs through them: a scope item is a lane, the agreed budget is a line across all
+ * lanes, and colour is spent only on what crosses that line.
+ *   ink     petrol, for text and primary actions
+ *   logged  hours used        over  anything past the agreed line
+ *   mark    highlighter yellow, reserved for change orders: what both sides agreed to add
+ */
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#eef2f1, #0c1a1d);
+  --surface: light-dark(#ffffff, #12252a);
+  --raised: light-dark(#ffffff, #1a3137);
+  --sunken: light-dark(#e2e9e7, #091417);
+  --line: light-dark(#d2dcd9, #264047);
+  --line-strong: light-dark(#869a9b, #5d7a80);
+  --ink: light-dark(#0f2a2e, #e7f0ee);
+  --ink-2: light-dark(#435b5f, #a9bfc0);
+  --ink-3: light-dark(#56696c, #8ea6a8);
+  --on-ink: light-dark(#ffffff, #0c1a1d);
+  --ink-hover: light-dark(#1d4046, #ffffff);
+  --hover: light-dark(rgb(15 42 46 / 0.06), rgb(231 240 238 / 0.08));
+  --logged: light-dark(#2a7f87, #4aa6ae);
+  --logged-soft: light-dark(#cfe4e4, #1d434a);
+  --over: light-dark(#d8430f, #f0693a);
+  --over-soft: light-dark(#fde7df, #3b2019);
+  --over-text: light-dark(#a93008, #ff9b79);
+  --mark: #ffd42a;
+  --mark-soft: light-dark(#fff2b8, #3b3513);
+  --mark-text: light-dark(#5f4a00, #ffe27a);
+  --good-text: light-dark(#17636a, #7fd0d6);
+  --shadow-pop: 0 1px 2px rgb(4 20 24 / 0.12), 0 12px 32px -8px rgb(4 20 24 / 0.28);
+  --shadow-lift: 0 1px 1px rgb(4 20 24 / 0.08), 0 8px 20px -6px rgb(4 20 24 / 0.3);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-on-ink: var(--on-ink);
+  --color-ink-hover: var(--ink-hover);
+  --color-hover: var(--hover);
+  --color-logged: var(--logged);
+  --color-logged-soft: var(--logged-soft);
+  --color-over: var(--over);
+  --color-over-soft: var(--over-soft);
+  --color-over-text: var(--over-text);
+  --color-mark: var(--mark);
+  --color-mark-soft: var(--mark-soft);
+  --color-mark-text: var(--mark-text);
+  --color-good-text: var(--good-text);
+  --shadow-pop: var(--shadow-pop);
+  --shadow-lift: var(--shadow-lift);
+  --font-sans: var(--font-mona), ui-sans-serif, system-ui, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.2rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.35rem;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.7rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.05rem;
+  --text-3xl: 2.5rem;
+  --text-3xl--line-height: 2.7rem;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@layer base {
+  html { background: var(--canvas); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body { font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--text-base--line-height); font-feature-settings: "tnum"; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-weight: 640; font-stretch: 110%; letter-spacing: -0.012em; text-wrap: balance; }
+  p { text-wrap: pretty; }
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), select, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--logged); outline-offset: 2px; }
+  ::selection { background: var(--mark); color: #0f2a2e; }
+  /* 16px stops iOS zooming into a focused field. */
+  @media (max-width: 640px) { input, select, textarea { font-size: 16px !important; } }
+}
+
+@utility wide { font-stretch: 118%; }
+@utility narrow { font-stretch: 88%; }
+@utility scrollbar-none { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+
+/* Forecast hours are hatched: not yet spent, so not a solid fill. Works without colour and in print. */
+@utility hatch-logged { background-color: var(--logged-soft); background-image: repeating-linear-gradient(135deg, var(--logged) 0 1.5px, transparent 1.5px 5px); }
+@utility hatch-over { background-color: var(--over-soft); background-image: repeating-linear-gradient(135deg, var(--over) 0 1.5px, transparent 1.5px 5px); }
+
+dialog.modal { opacity: 0; translate: 0 8px; transition: opacity 0.16s var(--ease-out), translate 0.16s var(--ease-out), overlay 0.16s allow-discrete, display 0.16s allow-discrete; }
+dialog.modal[open] { opacity: 1; translate: 0 0; }
+@starting-style { dialog.modal[open] { opacity: 0; translate: 0 8px; } }
+dialog.modal::backdrop { background: rgb(6 20 23 / 0.45); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+@media (forced-colors: active) {
+  .hatch-logged, .hatch-over, .bg-logged, .bg-over { forced-color-adjust: none; }
+}

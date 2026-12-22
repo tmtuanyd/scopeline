@@ -4,6 +4,7 @@ import { AppError, ERROR_STATUS } from "@/domain/errors";
 import type { Permission } from "@/domain/permissions";
 import type { StaffActor } from "@/server/actor";
 import { log } from "@/server/log";
+import { parse } from "@/server/parse";
 import { consumeRateLimit } from "@/server/rate-limit";
 import { resolveApiKey } from "@/server/services/api-keys";
 
@@ -74,13 +75,6 @@ async function readJson(request: Request): Promise<unknown> {
   } catch {
     throw new AppError("invalid", "The request body is not valid JSON.");
   }
-}
-
-export function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
-  const result = schema.safeParse(value);
-  if (result.success) return result.data;
-  const fields = Object.fromEntries(result.error.issues.map((issue) => [issue.path.join(".") || "input", issue.message]).reverse());
-  throw new AppError("invalid", result.error.issues[0]?.message ?? "Check the values you sent.", fields);
 }
 
 type RouteContext = { params: Promise<Record<string, string | string[] | undefined>> };

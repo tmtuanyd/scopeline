@@ -32,3 +32,18 @@ export function isNoop(tasks: readonly BoardTask[], move: Move): boolean {
   const column = (list: readonly BoardTask[]) => list.filter((t) => t.status === move.status).map((t) => t.id).join();
   return task.status === move.status && column(tasks) === column(applyMove(tasks, move));
 }
+
+/**
+ * What dropping `taskId` on a target means. The target is a column, or a card that the dragged card pushes
+ * aside: upwards when dragging down the same column, downwards otherwise.
+ */
+export function moveOnto(tasks: readonly BoardTask[], taskId: string, target: { column: TaskStatus } | { taskId: string }): Move | null {
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) return null;
+  if ("column" in target) return { taskId, status: target.column, beforeId: null };
+  const over = tasks.find((t) => t.id === target.taskId);
+  if (!over || over.id === taskId) return null;
+  const column = tasks.filter((t) => t.status === over.status).map((t) => t.id);
+  const isDraggingDown = task.status === over.status && column.indexOf(taskId) < column.indexOf(over.id);
+  return { taskId, status: over.status, beforeId: isDraggingDown ? (column[column.indexOf(over.id) + 1] ?? null) : over.id };
+}
