@@ -90,7 +90,7 @@ export function Board({ slug, projectId, tasks: serverTasks, items, members, can
           setPreview(null);
         }}
       >
-        <div className="-mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:snap-none lg:grid-cols-4 lg:overflow-visible lg:px-0">
+        <div className="relative -mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:snap-none lg:grid-cols-4 lg:overflow-visible lg:px-0">
           {TASK_STATUSES.map((status) => {
             const column = shown.filter((task) => task.status === status);
             return (
@@ -120,7 +120,7 @@ function Column({ status, tasks, isTarget, children }: { status: TaskStatus; tas
         <span className="ml-auto text-sm font-normal text-ink-3">{formatHoursRounded(estimate)}</span>
       </h2>
       <SortableContext items={tasks.map((task) => task.id)} strategy={verticalListSortingStrategy}>
-        <ul ref={setNodeRef} className="grid min-h-28 flex-1 content-start gap-2">
+        <ul ref={setNodeRef} className="grid min-h-28 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-2">
           {children}
           {tasks.length === 0 && <li className="rounded-lg border border-dashed border-line-strong/50 px-3 py-6 text-center text-sm text-ink-3">Nothing here</li>}
         </ul>
@@ -165,7 +165,7 @@ function SortableCard({ task, canEdit, onOpen, onMove }: { task: TaskCard; canEd
 function CardBody({ task, onOpen = null, controls, isLifted = false }: { task: TaskCard; onOpen?: (() => void) | null; controls?: ReactNode; isLifted?: boolean }) {
   const isOver = task.loggedMinutes > task.estimateMinutes;
   return (
-    <article className={`group grid gap-2 rounded-lg bg-surface p-3 ring-1 ring-line ${isLifted ? "rotate-[1.2deg] cursor-grabbing shadow-lift" : "hover:ring-line-strong"} ${onOpen ? "cursor-grab" : ""}`}>
+    <article className={`group grid grid-cols-[minmax(0,1fr)] gap-2 rounded-lg bg-surface p-3 ring-1 ring-line ${isLifted ? "rotate-[1.2deg] cursor-grabbing shadow-lift" : "hover:ring-line-strong"} ${onOpen ? "cursor-grab" : ""}`}>
       <div className="flex items-start gap-2">
         <h3 className="flex-1 text-base leading-snug font-medium" style={{ fontStretch: "100%", letterSpacing: 0 }}>
           {onOpen ? (
@@ -185,7 +185,19 @@ function CardBody({ task, onOpen = null, controls, isLifted = false }: { task: T
         </span>
         {task.assignee && <Avatar name={task.assignee.name} />}
       </div>
+      <HoursRail logged={task.loggedMinutes} estimate={task.estimateMinutes} />
     </article>
+  );
+}
+
+/** The lane of the overview in miniature: the estimate is the line, and orange is what went past it. */
+function HoursRail({ logged, estimate }: { logged: number; estimate: number }) {
+  const scale = 100 / Math.max(logged, estimate, 1);
+  return (
+    <div className="flex h-1 overflow-hidden rounded-full bg-hover" aria-hidden="true">
+      <span className="bg-logged" style={{ width: `${Math.min(logged, estimate) * scale}%` }} />
+      {logged > estimate && <span className="ml-0.5 flex-1 bg-over" />}
+    </div>
   );
 }
 

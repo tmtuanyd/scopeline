@@ -8,14 +8,14 @@ import { loadOverview, loadTasks } from "@/server/page";
 import { listAudit } from "@/server/services/audit";
 import { requireStaffPage } from "@/server/session";
 
-type Props = { params: Promise<{ slug: string; projectId: string }> };
+type Props = { params: Promise<{ slug: string; projectId: string }>; searchParams: Promise<{ item?: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, projectId } = await params;
   return { title: (await loadOverview(slug, projectId)).project.name };
 }
 
-export default async function ProjectPage({ params }: Props) {
+export default async function ProjectPage({ params, searchParams }: Props) {
   const { slug, projectId } = await params;
   const { actor, workspace } = await requireStaffPage(slug);
   const overview = await loadOverview(slug, projectId);
@@ -30,6 +30,7 @@ export default async function ProjectPage({ params }: Props) {
       overview={overview}
       tasks={await loadTasks(slug, projectId)}
       canArchive={can(actor.role, "project:manage")}
+      openItemId={(await searchParams).item ?? null}
       activity={<AuditTrail entries={audit} />}
     />
   );

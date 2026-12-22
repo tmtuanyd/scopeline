@@ -67,7 +67,7 @@ export function LogTimeForm({ slug, items, tasks, onClose }: Props) {
         </SelectField>
         <div className="grid grid-cols-2 gap-3">
           <TextField
-            label="Time spent" required autoFocus placeholder="1h 30m" value={duration}
+            label="Time spent" required data-autofocus placeholder="1h 30m" value={duration}
             onChange={(event) => setDuration(event.target.value)} onBlur={() => setIsDurationChecked(duration !== "")}
             error={isDurationChecked && !minutes ? "Enter hours, for example 1.5 or 1h 30m" : error?.fields.minutes}
           />

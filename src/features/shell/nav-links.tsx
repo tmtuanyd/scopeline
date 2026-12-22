@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export type NavLink = { label: string; href: string; match: "exact" | "prefix"; count?: number };
+export type NavLink = { label: string; href: string; match: "exact" | "prefix"; /** A second address that belongs to this link. */ section?: string; count?: number };
 
 /** Marks the current page for sighted users and for screen readers alike. */
 export function NavLinks({ links, label, look }: { links: NavLink[]; label: string; look: "bar" | "tabs" }) {
@@ -12,7 +12,8 @@ export function NavLinks({ links, label, look }: { links: NavLink[]; label: stri
     <nav aria-label={label} className="scrollbar-none -mx-1 min-w-0 overflow-x-auto px-1">
       <ul className={`flex ${look === "bar" ? "gap-0.5" : "gap-5"}`}>
         {links.map((link) => {
-          const isCurrent = link.match === "exact" ? pathname === link.href : pathname.startsWith(link.href);
+          const isInSection = link.section !== undefined && pathname.startsWith(link.section);
+          const isCurrent = isInSection || (link.match === "exact" ? pathname === link.href : pathname.startsWith(link.href));
           const style =
             look === "bar"
               ? "rounded-md px-2.5 py-1.5 hover:bg-hover aria-[current=page]:bg-hover"

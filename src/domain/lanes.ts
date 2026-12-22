@@ -42,8 +42,11 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
 /** The verdict in a few words, for the end of a lane. */
 export function verdictOf(usage: ScopeUsage, { forecast, health }: ScopeOutlook): string {
   switch (health) {
-    case "over":
-      return `${formatHoursRounded(usage.loggedMinutes - usage.budgetMinutes)} over budget`;
+    case "over": {
+      const over = formatHoursRounded(usage.loggedMinutes - usage.budgetMinutes);
+      const isGrowing = forecast.method !== "none" && forecast.totalMinutes > usage.loggedMinutes;
+      return isGrowing ? `Over, ${formatHoursRounded(forecast.totalMinutes - usage.budgetMinutes)} at finish` : `${over} over budget`;
+    }
     case "heading_over":
       return forecast.method === "none" ? "Heading over" : `Heading ${formatHoursRounded(forecast.totalMinutes - usage.budgetMinutes)} over`;
     case "on_track":

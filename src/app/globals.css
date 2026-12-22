@@ -82,7 +82,7 @@
 
 @layer base {
   html { background: var(--canvas); color: var(--ink); -webkit-text-size-adjust: 100%; }
-  body { font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--text-base--line-height); font-feature-settings: "tnum"; -webkit-font-smoothing: antialiased; }
+  body { font-family: var(--font-sans); font-size: var(--text-base); line-height: var(--text-base--line-height); -webkit-font-smoothing: antialiased; }
   h1, h2, h3 { font-weight: 640; font-stretch: 110%; letter-spacing: -0.012em; text-wrap: balance; }
   p { text-wrap: pretty; }
   button:not(:disabled), [role="button"]:not([aria-disabled="true"]), select, summary { cursor: pointer; }

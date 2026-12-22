@@ -37,7 +37,7 @@ export function TaskForm({ slug, projectId, task, items, members, onClose }: Pro
         }}
       >
         <FormError message={error?.message ?? null} />
-        <TextField name="title" label="Task" required maxLength={140} defaultValue={task?.title} autoFocus error={error?.fields.title} />
+        <TextField name="title" label="Task" required maxLength={140} defaultValue={task?.title} data-autofocus error={error?.fields.title} />
         <SelectField name="scopeItemId" label="Scope item" required defaultValue={task?.scopeItemId ?? items[0]?.id} hint="Its hours count against this item. Not on the list? Then it is a change order." error={error?.fields.scopeItemId}>
           {items.map((item) => (
             <option key={item.id} value={item.id}>

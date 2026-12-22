@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { can } from "@/domain/permissions";
+import { DecisionList } from "@/features/changes/decision-list";
 import { NewProject } from "@/features/scope/new-project";
 import { ProjectList } from "@/features/scope/project-list";
 import { listClients, listProjects } from "@/server/services/projects";
+import { listDecisions } from "@/server/services/requests";
 import { loadActiveProjects } from "@/server/page";
 import { requireStaffPage } from "@/server/session";
 
@@ -24,6 +26,7 @@ export default async function ProjectsPage({ params, searchParams }: Props) {
         <h1 className="text-2xl">{isArchive ? "Archived projects" : "Projects"}</h1>
         {canManage && !isArchive && <NewProject key={query.new} slug={slug} currency={workspace.currency} clients={await listClients(actor)} startOpen={query.new === "1"} />}
       </header>
+      {!isArchive && <DecisionList slug={slug} projects={projects} decisions={await listDecisions(actor)} />}
       <ProjectList slug={slug} projects={projects} isArchive={isArchive} canManage={canManage} />
       <p className="mt-6">
         <Link href={isArchive ? `/w/${slug}` : `/w/${slug}?show=archived`} className="text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-ink">

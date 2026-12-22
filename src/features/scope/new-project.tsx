@@ -52,7 +52,7 @@ export function NewProject({ slug, clients, startOpen }: Props) {
                 Compare plans
               </ButtonLink>
             )}
-            <TextField name="name" label="Project name" required maxLength={140} autoFocus error={error?.fields.name} />
+            <TextField name="name" label="Project name" required maxLength={140} data-autofocus error={error?.fields.name} />
             <SelectField label="Client" value={clientId} onChange={(event) => setClientId(event.target.value)}>
               {clients.map((client) => (
                 <option key={client.id} value={client.id}>

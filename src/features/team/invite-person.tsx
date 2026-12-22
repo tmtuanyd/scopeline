@@ -46,7 +46,7 @@ export function InvitePerson({ slug, clients }: Props) {
             >
               <FormError message={error?.message ?? null} />
               {error?.code === "plan_limit" && <ButtonLink href={`/w/${slug}/billing`} size="sm" className="justify-self-start">Compare plans</ButtonLink>}
-              <TextField name="email" type="email" label="Email" required autoFocus autoComplete="off" error={error?.fields.email} />
+              <TextField name="email" type="email" label="Email" required data-autofocus autoComplete="off" error={error?.fields.email} />
               <SelectField name="access" label="Access" hint="Clients see their own projects and prices, never hours or rates.">
                 <optgroup label="Your team">
                   <option value="member">Team member</option>

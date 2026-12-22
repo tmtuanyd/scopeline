@@ -26,7 +26,7 @@ export function NewChangeOrder({ slug, projectId }: { slug: string; projectId: s
             }}
           >
             <FormError message={error?.message ?? null} />
-            <TextField name="title" label="What changes?" required maxLength={140} autoFocus placeholder="Add gift cards" />
+            <TextField name="title" label="What changes?" required maxLength={140} data-autofocus placeholder="Add gift cards" />
             <Button type="submit" variant="primary" aria-busy={isPending}>Start draft</Button>
           </form>
         </Modal>

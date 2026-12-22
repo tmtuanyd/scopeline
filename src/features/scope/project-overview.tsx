@@ -10,9 +10,9 @@ import { DraftForOverrun } from "@/features/changes/draft-for-overrun";
 import { ArchiveProject } from "./archive-project";
 import { ScopeLanes } from "./scope-lanes";
 
-type Props = { slug: string; currency: string; overview: ProjectOverview; tasks: TaskCard[]; canArchive: boolean; activity: ReactNode };
+type Props = { slug: string; currency: string; overview: ProjectOverview; tasks: TaskCard[]; canArchive: boolean; openItemId: string | null; activity: ReactNode };
 
-export function ProjectOverviewView({ slug, currency, overview, tasks, canArchive, activity }: Props) {
+export function ProjectOverviewView({ slug, currency, overview, tasks, canArchive, openItemId, activity }: Props) {
   const { project, items, outlook, approvedChanges, finance } = overview;
   const isOpen = project.archivedAt === null;
   const tasksByItem = Map.groupBy(tasks, (task) => task.scopeItemId);
@@ -22,6 +22,7 @@ export function ProjectOverviewView({ slug, currency, overview, tasks, canArchiv
       <section aria-labelledby="scope-heading" className="min-w-0">
         <Headline outlook={outlook} />
         <ScopeLanes
+          openId={openItemId}
           label="Hours used and forecast against the agreed budget of each scope item"
           items={items.map((item) => ({
             id: item.id,
@@ -99,7 +100,7 @@ function ItemDetail({ tasks, price, children }: { tasks: TaskCard[]; price: stri
               <th className="py-1 font-normal">Task</th>
               <th className="py-1 font-normal">Status</th>
               <th className="py-1 text-right font-normal">Logged</th>
-              <th className="py-1 text-right font-normal">Estimate</th>
+              <th className="py-1 pl-3 text-right font-normal">Estimate</th>
             </tr>
           </thead>
           <tbody>

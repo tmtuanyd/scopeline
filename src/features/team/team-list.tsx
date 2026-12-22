@@ -63,7 +63,7 @@ function MemberRow({ slug, currency, member, canManage, isSelf }: { slug: string
         </button>
       )}
       {canManage && !isSelf && (
-        <Button size="sm" variant="quiet" aria-busy={access.isPending} onClick={() => access.run(() => setMemberActive(slug, { membershipId: member.id, isActive: !member.isActive }))}>
+        <Button size="sm" variant="quiet" className="max-sm:ml-9.5" aria-busy={access.isPending} onClick={() => access.run(() => setMemberActive(slug, { membershipId: member.id, isActive: !member.isActive }))}>
           {member.isActive ? "Remove access" : "Restore access"}
         </Button>
       )}
@@ -89,7 +89,7 @@ function RateForm({ slug, currency, member, onClose }: { slug: string; currency:
       >
         <p className="text-ink-2">What an hour of their work costs you. It applies from today: the margin of earlier hours stays as it was. Only owners see it.</p>
         <FormError message={error?.message ?? null} />
-        <TextField name="rate" label={`Cost per hour (${currency})`} required inputMode="decimal" autoFocus defaultValue={member.hourlyMinor ? toMoneyInput(member.hourlyMinor, currency) : ""} error={problem} />
+        <TextField name="rate" label={`Cost per hour (${currency})`} required inputMode="decimal" data-autofocus defaultValue={member.hourlyMinor ? toMoneyInput(member.hourlyMinor, currency) : ""} error={problem} />
         <Button type="submit" variant="primary" aria-busy={isPending}>Save cost rate</Button>
       </form>
     </Modal>

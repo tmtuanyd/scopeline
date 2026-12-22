@@ -7,7 +7,7 @@ import * as t from "@/server/db/schema";
 import { getChangeOrder, listChangeOrders } from "@/server/services/change-orders";
 import { getPortalChangeOrder, getPortalHome, getPortalProject } from "@/server/services/portal";
 import { getProjectOverview, listProjects } from "@/server/services/projects";
-import { createRequest } from "@/server/services/requests";
+import { createRequest, listDecisions } from "@/server/services/requests";
 import { createTask, listTasks, moveTask, updateTask } from "@/server/services/tasks";
 import { getTeam } from "@/server/services/team";
 import { listTime, logTime } from "@/server/services/time";
@@ -98,6 +98,13 @@ describe("services as tenant A, given ids of tenant B", () => {
     await expectCode(logTime(a.owner, { id: newId(), taskId, minutes: 60, spentOn: "2026-01-05", note: "" }), "invalid");
     await expectCode(createRequest(a.client, { projectId: b.store, title: "Hello", body: "" }), "not_found");
     expect((await listTime(a.owner, { projectId: b.store }, { limit: 10 })).items).toEqual([]);
+  });
+
+  it("lists only this tenant's decisions", async () => {
+    const { requests, waiting } = await listDecisions(a.owner);
+    const own = new Set((await listProjects(a.owner, { archived: false })).map((project) => project.id));
+    expect([requests.length, waiting.length]).toEqual([1, 1]);
+    expect([...requests, ...waiting].filter((entry) => !own.has(entry.projectId))).toEqual([]);
   });
 
   it("refuses another tenant's scope item or person on its own task", async () => {

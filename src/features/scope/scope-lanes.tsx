@@ -14,7 +14,7 @@ const COLUMNS = "sm:grid sm:grid-cols-[minmax(0,17rem)_1fr_8.5rem] sm:items-cent
  * The product's signature: one lane per scope item, each scaled to its own budget, so the agreed limit is a
  * single line down the whole project. Whatever is right of the line was never sold.
  */
-export function ScopeLanes({ items, label }: { items: LaneItem[]; label: string }) {
+export function ScopeLanes({ items, label, openId = null }: { items: LaneItem[]; label: string; openId?: string | null }) {
   return (
     <figure aria-label={label} className="rounded-xl bg-surface ring-1 ring-line">
       <figcaption className="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 pt-3 text-sm text-ink-2 sm:px-5">
@@ -39,7 +39,7 @@ export function ScopeLanes({ items, label }: { items: LaneItem[]; label: string 
       </div>
       <ul className="pb-3">
         {items.map((item) => (
-          <LaneRow key={item.id} item={item} />
+          <LaneRow key={item.id} item={item} startOpen={item.id === openId} />
         ))}
       </ul>
     </figure>
@@ -65,8 +65,8 @@ function Key({ swatch, children }: { swatch: string; children: ReactNode }) {
 
 const WorkDoneMark = () => <span className="inline-block size-2.5 rotate-45 bg-ink ring-2 ring-surface" aria-hidden="true" />;
 
-function LaneRow({ item }: { item: LaneItem }) {
-  const [isOpen, setIsOpen] = useState(false);
+function LaneRow({ item, startOpen }: { item: LaneItem; startOpen: boolean }) {
+  const [isOpen, setIsOpen] = useState(startOpen);
   const detailId = useId();
   const outlook = assessScope(item);
   const isFlagged = needsAttention(outlook.health);
@@ -99,7 +99,7 @@ function LaneRow({ item }: { item: LaneItem }) {
 
 function Reading({ item, forecast, className }: { item: LaneItem; forecast: number | null; className: string }) {
   return (
-    <span className={`whitespace-nowrap text-base tabular-nums ${className}`}>
+    <span className={`whitespace-nowrap text-base ${className}`}>
       <span className="font-semibold">{formatHoursRounded(forecast ?? item.loggedMinutes)}</span>
       <span className="text-ink-3"> of {formatHoursRounded(item.budgetMinutes)}</span>
     </span>

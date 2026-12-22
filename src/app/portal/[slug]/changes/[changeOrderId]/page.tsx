@@ -53,8 +53,8 @@ export default async function PortalChangeOrderPage({ params }: Props) {
             {current.status === "sent" && (
               <tr className="text-ink-2">
                 <th scope="row" className="pt-1 text-left font-normal">Project total if you approve</th>
-                <td className="pt-1 text-right">
-                  {money(currentPriceMinor + current.totalMinor)} <span className="text-ink-3">instead of {money(currentPriceMinor)}</span>
+                <td className="pt-1 text-right whitespace-nowrap">
+                  {money(currentPriceMinor + current.totalMinor)} <span className="text-ink-3 max-sm:block">instead of {money(currentPriceMinor)}</span>
                 </td>
               </tr>
             )}

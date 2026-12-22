@@ -150,6 +150,23 @@ describe("versions", () => {
   });
 });
 
+describe("an overrun", () => {
+  const itemOf = async (title: string) => (await scopeOf(a)).items.find((i) => i.title === title)?.id ?? "";
+
+  it("becomes a draft that covers the forecast, priced at the item's own rate", async () => {
+    const { id } = await orders.draftForOverrun(a.member, { scopeItemId: await itemOf("Content migration") });
+    const { current } = (await orders.getChangeOrder(a.owner, id)).order;
+    // Agreed: 30h for $4,500. Forecast: 54h, and the draft rounds the gap up to whole hours.
+    expect(current).toMatchObject({ status: "draft", version: 1, total: { priceMinor: 3750_00, budgetMinutes: 25 * 60 } });
+  });
+
+  it("must exist", async () => {
+    await expectCode(orders.draftForOverrun(a.owner, { scopeItemId: await itemOf("Checkout and payments") }), "conflict");
+    const other = await createTenant();
+    await expectCode(orders.draftForOverrun(other.owner, { scopeItemId: await itemOf("Content migration") }), "not_found");
+  });
+});
+
 describe("agreed scope", () => {
   it("changes only through an approved change order", async () => {
     const [item] = (await scopeOf(a)).items;

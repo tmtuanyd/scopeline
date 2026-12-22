@@ -70,6 +70,8 @@ try {
       DATABASE_URL: databaseUrl,
       APP_URL: process.env.APP_URL ?? "http://localhost:4104",
       BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "local-development-only-secret-0123456789",
+      // Every local visit comes from the same address, so the public limit would lock the developer out.
+      DEMO_PER_IP_PER_HOUR: process.env.DEMO_PER_IP_PER_HOUR ?? "1000",
     },
   });
   // Ctrl+C reaches the child directly; staying alive here lets Postgres shut down after it.

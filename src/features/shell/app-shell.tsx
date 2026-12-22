@@ -16,7 +16,7 @@ type Props = { context: Context<StaffActor>; projects: { id: string; name: strin
 export function AppShell({ context: { actor, workspace }, projects, children }: Props) {
   const base = `/w/${workspace.slug}`;
   const nav: NavLink[] = [
-    { label: "Projects", href: base, match: "exact" },
+    { label: "Projects", href: base, match: "exact", section: `${base}/projects` },
     { label: "Team", href: `${base}/team`, match: "prefix" },
     ...(can(actor.role, "billing:manage") ? [{ label: "Billing", href: `${base}/billing`, match: "prefix" } as const] : []),
     { label: "API", href: `${base}/api-keys`, match: "prefix" },

@@ -37,12 +37,12 @@ export function ScopeEditor({ slug, projectId, currency, canEdit, items }: Props
           <ul>
             {items.map((item) => (
               <li key={item.id} className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line px-4 py-3 last:border-b-0 sm:px-5">
-                <div className="min-w-0 flex-1 basis-60">
+                <div className="min-w-0 basis-full sm:flex-1 sm:basis-60">
                   <p className="font-medium">{item.title}</p>
                   {item.description && <p className="text-sm text-ink-2">{item.description}</p>}
                 </div>
-                <p className="w-14 text-right">{formatHours(item.budgetMinutes)}</p>
-                <p className="w-20 text-right font-medium">{formatMoney(item.priceMinor, currency)}</p>
+                <p className="sm:w-14 sm:text-right">{formatHours(item.budgetMinutes)}</p>
+                <p className="font-medium sm:w-20 sm:text-right">{formatMoney(item.priceMinor, currency)}</p>
                 {canEdit && (
                   <div className="ml-auto flex">
                     <Button size="sm" variant="quiet" aria-label={`Edit ${item.title}`} onClick={() => setEditing(item)}>
@@ -106,7 +106,7 @@ function ItemForm({ slug, projectId, currency, item, onClose }: { slug: string; 
         }}
       >
         <FormError message={error?.message ?? null} />
-        <TextField name="title" label="What you will deliver" required maxLength={140} defaultValue={item?.title} autoFocus error={error?.fields.title} />
+        <TextField name="title" label="What you will deliver" required maxLength={140} defaultValue={item?.title} data-autofocus error={error?.fields.title} />
         <TextField name="description" label="What is included" maxLength={500} defaultValue={item?.description} />
         <div className="grid grid-cols-2 gap-3">
           <TextField name="price" label={`Price (${currency})`} required inputMode="decimal" defaultValue={item ? toMoneyInput(item.priceMinor, currency) : ""} error={problems.price} />

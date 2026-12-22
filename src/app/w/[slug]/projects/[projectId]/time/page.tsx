@@ -47,6 +47,7 @@ export default async function TimePage({ params, searchParams }: Props) {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{entry.taskTitle}</p>
                       <p className="truncate text-sm text-ink-3">
+                        <span className="sm:hidden">{entry.personName}, </span>
                         {entry.scopeTitle}
                         {entry.note && `: ${entry.note}`}
                       </p>

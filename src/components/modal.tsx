@@ -11,7 +11,10 @@ export function Modal({ title, onClose, children, size = "md" }: Props) {
   const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    // Left alone, the browser would focus the close button, the first control in the dialog.
+    (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog.querySelector<HTMLElement>("select, input, textarea"))?.focus();
   }, []);
   return (
     <dialog
