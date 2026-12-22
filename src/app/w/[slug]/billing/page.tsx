@@ -28,10 +28,10 @@ export default async function BillingPage({ params, searchParams }: Props) {
       </p>
       {checkout === "done" && <p role="status" className="mt-3 text-ink-2">Thank you. Your new plan appears here as soon as Stripe confirms the payment, usually within seconds. Reload the page to check.</p>}
       {status === "past_due" && <p role="alert" className="mt-3 text-over-text">Your last payment failed. Update your card to keep this plan.</p>}
-      <dl className="mt-6 grid max-w-md gap-3">
+      <div className="mt-6 grid max-w-md gap-3">
         <Meter label="Active projects" used={usage.activeProjects} limit={plan.activeProjects} />
         <Meter label="Team seats, with open invites" used={usage.seats} limit={plan.seats} />
-      </dl>
+      </div>
       <PlanPicker slug={slug} currentPlan={plan.id} plans={PLAN_IDS.map((id) => PLANS[id])} />
     </div>
   );
@@ -40,10 +40,10 @@ export default async function BillingPage({ params, searchParams }: Props) {
 function Meter({ label, used, limit }: { label: string; used: number; limit: number | null }) {
   return (
     <div>
-      <div className="flex justify-between">
-        <dt className="text-ink-2">{label}</dt>
-        <dd className="font-medium">{limit === null ? `${used}, no limit` : `${used} of ${limit}`}</dd>
-      </div>
+      <p className="flex justify-between">
+        <span className="text-ink-2">{label}</span>
+        <span className="font-medium">{limit === null ? `${used}, no limit` : `${used} of ${limit}`}</span>
+      </p>
       {limit !== null && (
         <div className="mt-1 h-2 overflow-hidden rounded-[3px] bg-logged-soft" aria-hidden="true">
           <div className={`h-full ${used >= limit ? "bg-ink" : "bg-logged"}`} style={{ width: `${Math.min((used / limit) * 100, 100)}%` }} />

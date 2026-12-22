@@ -102,7 +102,14 @@ export function Board({ slug, projectId, tasks: serverTasks, items, members, can
             );
           })}
         </div>
-        <DragOverlay dropAnimation={{ ...defaultDropAnimation, duration: 160 }}>{dragged && <CardBody task={dragged} isLifted />}</DragOverlay>
+        <DragOverlay dropAnimation={{ ...defaultDropAnimation, duration: 160 }}>
+          {dragged && (
+            // dnd-kit measures this wrapper. Measuring the tilted card would make its own column count as "to the right".
+            <div>
+              <CardBody task={dragged} isLifted />
+            </div>
+          )}
+        </DragOverlay>
       </DndContext>
       {editing && <TaskForm slug={slug} projectId={projectId} task={editing} items={items} members={members} onClose={() => setEditing(null)} />}
     </>
@@ -237,7 +244,8 @@ function announcementsFor(tasks: TaskCard[]): Announcements {
   };
   return {
     onDragStart: ({ active }) => `Picked up ${titleOf(active.id)}, ${place(active.id)}.`,
-    onDragOver: ({ active, over }) => (over ? `${titleOf(active.id)} is over ${place(over.id)}.` : undefined),
+    // Picking up reports the card as over itself, which would cut off the first announcement.
+    onDragOver: ({ active, over }) => (over && over.id !== active.id ? `${titleOf(active.id)} is over ${place(over.id)}.` : undefined),
     onDragEnd: ({ active, over }) => (over ? `${titleOf(active.id)} dropped at ${place(over.id)}.` : `${titleOf(active.id)} dropped.`),
     onDragCancel: ({ active }) => `Moving ${titleOf(active.id)} was cancelled.`,
   };

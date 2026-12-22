@@ -48,7 +48,8 @@ export function defineOperation<P extends z.ZodType = typeof nothing, Q extends 
       const { keyId, context } = await resolveApiKey(bearerToken(request));
       await consumeRateLimit(`api:${keyId}`, { limit: LIMIT_PER_MINUTE, windowSeconds: 60 });
       const input = {
-        params: parse(params, rawParams) as z.output<P>,
+        // Next.js passes no params to a route without any.
+        params: parse(params, rawParams ?? {}) as z.output<P>,
         query: parse(query, Object.fromEntries(new URL(request.url).searchParams)) as z.output<Q>,
         body: parse(body ?? nothing, body ? await readJson(request) : {}) as z.output<B>,
       };

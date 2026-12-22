@@ -45,7 +45,7 @@ export function AppShell({ context: { actor, workspace }, projects, children }: 
       <DemoBanner role={actor.role} workspace={workspace} />
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[84rem] flex-wrap items-center gap-x-5 gap-y-1 px-3 py-2 sm:px-6">
-          <Link href={base} aria-label={`Scopeline, ${workspace.name}`} className="flex items-center gap-2.5">
+          <Link href={base} className="flex items-center gap-2.5">
             <Logo />
             <span className="hidden max-w-48 truncate border-l border-line pl-2.5 text-ink-2 lg:block">{workspace.name}</span>
           </Link>

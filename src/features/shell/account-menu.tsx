@@ -21,7 +21,8 @@ export function AccountMenu({ name, detail }: { name: string; detail: string }) 
         if (!event.currentTarget.contains(event.relatedTarget) && ref.current) ref.current.open = false;
       }}
     >
-      <summary className="flex list-none rounded-full [&::-webkit-details-marker]:hidden" aria-label={`Account: ${name}`}>
+      <summary className="flex list-none rounded-full [&::-webkit-details-marker]:hidden">
+        <span className="sr-only">Account of </span>
         <Avatar name={name} size="md" />
       </summary>
       <div className="absolute right-0 z-30 mt-2 w-60 rounded-xl bg-raised p-1.5 shadow-pop ring-1 ring-line">

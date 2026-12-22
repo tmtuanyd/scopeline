@@ -16,16 +16,16 @@ export default async function PortalHomePage({ params }: { params: Promise<{ slu
     <>
       <h1 className="text-3xl">{clientName}</h1>
       {waiting.map((order) => (
-        <section key={order.id} className="mt-8 border-l-4 border-mark pl-5">
-          <h2 className="text-xl">{order.current.title}</h2>
+        <article key={order.id} aria-labelledby={order.id} className="mt-8 border-l-4 border-mark pl-5">
+          <h2 id={order.id} className="text-xl">{order.current.title}</h2>
           <p className="mt-1 text-ink-2">
             {workspace.name} asks for your decision on a change order of {formatMoney(order.current.totalMinor, workspace.currency)}
             {order.current.sentAt && `, sent on ${formatDay(order.current.sentAt)}`}.
           </p>
-          <ButtonLink href={`/portal/${slug}/changes/${order.id}`} variant="primary" className="mt-4">
+          <ButtonLink href={`/portal/${slug}/changes/${order.id}`} variant="primary" className="mt-4" aria-describedby={order.id}>
             Read and decide
           </ButtonLink>
-        </section>
+        </article>
       ))}
       <section className="mt-12">
         <h2 className="text-xl">Projects</h2>
