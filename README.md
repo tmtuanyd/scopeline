@@ -60,7 +60,7 @@ npm run db:explain                  # cost of the main reads with and without th
 Any Node host with a Postgres database works. `.env.example` describes each variable; `DATABASE_URL`, `BETTER_AUTH_SECRET` and `APP_URL` are required.
 
 - **Vercel:** `vercel-build` applies the migrations and `vercel.json` schedules the demo cleanup, which needs `CRON_SECRET`.
-- **Container:** the `Dockerfile` has a `migrate` target and the app itself. The image has not been built yet; the standalone server it runs has.
+- **Container:** the `Dockerfile` has a `migrate` target and the app itself. CI builds both images, migrates an empty database and opens the app.
 
 The database user must be allowed to create roles, because the first migration creates the two that requests run under.
 

@@ -88,7 +88,7 @@ It showed that the index for the latest time entries was never used: it was decl
 Goal: deploy outside Vercel.
 - Runs as a normal user, with migrations as a separate target.
 
-The standalone server was built and answered requests on its own. **The image itself has not been built.**
+CI builds both images, runs the migrations against an empty Postgres and checks the health route and the first page. No image has been deployed.
 
 ## Not started
 
