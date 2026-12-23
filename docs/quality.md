@@ -10,7 +10,7 @@
 
 Rules with many cases are tested as pure functions. Anything that depends on the database is tested against the database, with nothing mocked but Stripe. The browser tests are few and follow whole stories; they also fail on any console error.
 
-axe finds no WCAG 2.2 A or AA violations on the 15 screens and dialogs checked, in both themes. Automated checks cover only part of the guidelines, and no test with a screen reader was done.
+axe finds no WCAG 2.2 A or AA violations on the 16 screens and dialogs checked at desktop width, in both themes. Automated checks cover only part of the guidelines, and no test with a screen reader was done.
 
 ## Performance
 

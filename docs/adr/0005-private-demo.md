@@ -20,7 +20,7 @@ Creation is limited per address and in total. Expired workspaces are deleted by 
 
 ## Costs
 
-- About a hundred rows are written per visit.
+- About 140 rows are written per visit.
 - The limit per address trusts `X-Forwarded-For`, so the app has to run behind a proxy that sets it.
 
 ## Revisit when

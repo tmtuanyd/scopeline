@@ -22,17 +22,19 @@ test("a card is dragged to another column with the mouse and stays there", async
 
 test("a card moves with the keyboard, and escape puts it back", async ({ page }) => {
   const grip = page.getByRole("button", { name: "Drag Tax on export orders" });
-  await grip.focus();
-  await page.keyboard.press("Space");
-  await expect(page.getByText(/picked up/i)).toBeAttached();
+  const pickUp = async () => {
+    await grip.focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByText(/picked up/i)).toBeAttached();
+    await page.waitForTimeout(150); // dnd-kit listens for the arrow keys a moment after it announces
+  };
+  await pickUp();
   await page.keyboard.press("ArrowRight");
   await expect(card(page, "In progress", "Tax on export orders")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(card(page, "To do", "Tax on export orders")).toBeVisible();
 
-  await grip.focus();
-  await page.keyboard.press("Space");
-  await expect(page.getByText(/picked up/i)).toBeAttached();
+  await pickUp();
   await page.keyboard.press("ArrowRight");
   await expect(card(page, "In progress", "Tax on export orders")).toBeVisible();
   await page.keyboard.press("Space");

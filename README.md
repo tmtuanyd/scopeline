@@ -42,7 +42,7 @@ Pages, server actions and API routes are thin. They call one service layer, whic
 | [Change orders as locked versions](docs/adr/0002-change-order-versions.md), guarded by the database | More tables, and business rules in triggers |
 | [Optimistic moves as a list replayed over the server's order](docs/adr/0003-optimistic-board.md) | A reducer to own instead of a library's cache |
 | [Webhooks as signals, with state read from Stripe](docs/adr/0004-billing-webhooks.md) | An extra request while a transaction is open |
-| [A private copy of the demo per visitor](docs/adr/0005-private-demo.md) | About a hundred rows per visit, and a cleanup job |
+| [A private copy of the demo per visitor](docs/adr/0005-private-demo.md) | About 140 rows per visit, and a cleanup job |
 
 ## Checks
 
