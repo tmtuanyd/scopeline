@@ -63,3 +63,38 @@ jobs:
           name: playwright-traces
           path: test-results
           retention-days: 7
+
+  # Builds the images and starts them against an empty database, the way a deployment would.
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://scopeline_owner:scopeline@127.0.0.1:5432/scopeline
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target migrate -t scopeline-migrate .
+      - run: docker build -t scopeline .
+      # An ordinary role that may create roles, as the README asks for.
+      - name: Create the database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 \
+            -c "create role scopeline_owner login createrole password 'scopeline'" \
+            -c "create database scopeline owner scopeline_owner"
+      - run: docker run --rm --network host -e DATABASE_URL scopeline-migrate
+      - name: Start the app and open a page
+        run: |
+          docker run -d --name app --network host -e DATABASE_URL -e APP_URL=http://localhost:3000 \
+            -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" scopeline
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/api/health
+          curl -sSf -o /dev/null http://127.0.0.1:3000/
+      - if: failure()
+        run: docker logs app
