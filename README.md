@@ -2,6 +2,8 @@
 
 Project management for small agencies that keeps the work tied to what the client agreed to pay for. Every task and every hour belongs to a priced scope item. When an item heads past its hours, you see it early and can turn the difference into a change order that the client approves in their own portal.
 
+**Live demo: <https://scopeline-seven.vercel.app>**
+
 ![Project overview: each scope item is a lane, and the agreed budget is one line down all of them](docs/overview.png)
 
 This is a personal project by Tuan Tran. The agency, clients and people in the demo are invented, and the demo billing never charges anyone.
