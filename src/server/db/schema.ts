@@ -373,7 +373,8 @@ export const timeEntries = pgTable(
   (t) => [
     // Covers the budget roll-up: minutes per task are read from the index alone.
     index("time_entries_task_idx").on(t.orgId, t.taskId, t.membershipId, t.spentOn, t.minutes),
-    index("time_entries_recent_idx").on(t.orgId, t.spentOn.desc(), t.id.desc()),
+    // Ascending on purpose: read backwards it matches ORDER BY … DESC. Drizzle writes .desc() as DESC NULLS LAST, which does not.
+    index("time_entries_recent_idx").on(t.orgId, t.spentOn, t.id),
     foreignKey({ columns: [t.orgId, t.taskId], foreignColumns: [tasks.orgId, tasks.id], name: "time_entries_task_fk" }),
     foreignKey({ columns: [t.orgId, t.membershipId], foreignColumns: [memberships.orgId, memberships.id], name: "time_entries_membership_fk" }).onDelete("cascade"),
     check("time_entries_minutes", sql`${t.minutes} between 1 and 1440`),
@@ -424,7 +425,7 @@ export const auditEvents = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    index("audit_events_project_idx").on(t.orgId, t.projectId, t.id.desc()),
+    index("audit_events_project_idx").on(t.orgId, t.projectId, t.id),
     foreignKey({ columns: [t.orgId, t.projectId], foreignColumns: [projects.orgId, projects.id], name: "audit_events_project_fk" }).onDelete("cascade"),
   ],
 );
