@@ -10,9 +10,17 @@ import { organizations, subscriptions, webhookEvents } from "@/server/db/schema"
 import { env, type StripeConfig } from "@/server/env";
 import type { BillingProvider } from "./provider";
 
+export function stripeClient(config: Pick<StripeConfig, "secretKey" | "apiBase">, options: { retries: number }): Stripe {
+  const base = config.apiBase ? new URL(config.apiBase) : null;
+  return new Stripe(config.secretKey, {
+    timeout: 8_000,
+    maxNetworkRetries: options.retries,
+    ...(base && { protocol: "http" as const, host: base.hostname, port: base.port }),
+  });
+}
 
 export function stripeBilling(config: StripeConfig): BillingProvider {
-  const stripe = new Stripe(config.secretKey, { timeout: 8_000, maxNetworkRetries: 2 });
+  const stripe = stripeClient(config, { retries: 2 });
   return {
     kind: "stripe",
     async changePlan(account, plan) {
@@ -47,7 +55,7 @@ export type FetchSubscription = (id: string) => Promise<SubscriptionSnapshot | n
 
 export function fetchSubscriptionFrom(config: StripeConfig): FetchSubscription {
   // No retry here: this runs inside a transaction, and Stripe redelivers the webhook if it fails.
-  const stripe = new Stripe(config.secretKey, { timeout: 8_000, maxNetworkRetries: 0 });
+  const stripe = stripeClient(config, { retries: 0 });
   return async (id) => {
     const subscription = await stripe.subscriptions.retrieve(id);
     const orgId = z.uuid().safeParse(subscription.metadata.org_id);

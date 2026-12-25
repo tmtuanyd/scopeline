@@ -1,0 +1,259 @@
+/**
+ * A stand-in for the parts of Stripe's API that billing uses, over HTTP, so the real SDK talks to it.
+ * It keeps state, honours idempotency keys, refuses to refund more than was paid, and can die at a chosen
+ * write. It is written from Stripe's documentation: it shows that our logic holds, not that Stripe agrees.
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
+const DAY = 86_400;
+const now = () => Math.floor(Date.now() / 1000);
+
+type Session = { id: string; status: "open" | "complete" | "expired"; customer: string | null; price: string; metadata: Record<string, string>; success_url: string; url: string };
+type Subscription = { id: string; customer: string; status: string; price: string; metadata: Record<string, string>; start_date: number; cancel_at_period_end: boolean };
+type Invoice = { id: string; subscription: string; status: string; amount: number; start: number; end: number; intent: string };
+type Payment = { id: string; amount: number; refunded: number; disputed: boolean };
+type Refund = { id: string; payment_intent: string; amount: number };
+
+class StripeError extends Error {
+  constructor(readonly status: number, readonly code: string) {
+    super(code);
+  }
+}
+
+export class FakeStripe {
+  readonly prices: Record<string, number> = { price_studio: 4900, price_agency: 14900 };
+  customers = new Map<string, { id: string; email: string }>();
+  sessions = new Map<string, Session>();
+  subscriptions = new Map<string, Subscription>();
+  invoices = new Map<string, Invoice>();
+  payments = new Map<string, Payment>();
+  refunds: Refund[] = [];
+  /** Writes that reached Stripe, in order, without replays of an idempotency key. */
+  writes: string[] = [];
+  /** Slows every answer, which widens the window for races. */
+  delayMs = 0;
+  onWrite: ((count: number) => void) | null = null;
+  private keys = new Map<string, { status: number; body: unknown }>();
+  private down = false;
+  private crash: { at: number; when: "before" | "after" } | null = null;
+  private lastId = 0;
+  private server = createServer((req, res) => void this.handle(req, res));
+
+  async listen(): Promise<string> {
+    await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
+    return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  async close(): Promise<void> {
+    this.server.closeAllConnections();
+    await new Promise((resolve) => this.server.close(resolve));
+  }
+
+  /* ---------- What happens on Stripe's side ---------- */
+
+  /** The customer pays on the checkout page. Returns the subscription, or throws if the page is closed. */
+  pay(url: string): Subscription {
+    const session = [...this.sessions.values()].find((s) => s.url === url);
+    if (session?.status !== "open") throw new Error(`Checkout is ${session?.status ?? "unknown"}`);
+    session.status = "complete";
+    const customer = session.customer ?? this.addCustomer("new@example.com");
+    return this.addSubscription({ customer, price: session.price, metadata: session.metadata });
+  }
+
+  addCustomer(email: string): string {
+    const id = this.id("cus");
+    this.customers.set(id, { id, email });
+    return id;
+  }
+
+  /** A subscription that has been running for `months`, with one paid invoice for each started month. */
+  addSubscription(input: Pick<Subscription, "customer" | "price" | "metadata"> & { startedAt?: number; months?: number }): Subscription {
+    const { startedAt = now(), months = 1, ...rest } = input;
+    const subscription: Subscription = { id: this.id("sub"), status: "active", start_date: startedAt, cancel_at_period_end: false, ...rest };
+    this.subscriptions.set(subscription.id, subscription);
+    for (let month = 0; month < months; month++) this.addInvoice(subscription, startedAt + month * 30 * DAY);
+    return subscription;
+  }
+
+  addInvoice(subscription: Subscription, start: number, status = "paid"): Invoice {
+    const amount = this.prices[subscription.price] ?? 0;
+    const intent = this.id("pi");
+    this.payments.set(intent, { id: intent, amount: status === "paid" ? amount : 0, refunded: 0, disputed: false });
+    const invoice: Invoice = { id: this.id("in"), subscription: subscription.id, status, amount, start, end: start + 30 * DAY, intent };
+    this.invoices.set(invoice.id, invoice);
+    return invoice;
+  }
+
+  live(orgId: string): Subscription[] {
+    return [...this.subscriptions.values()].filter((s) => s.metadata.org_id === orgId && s.status !== "canceled");
+  }
+
+  /** What a customer has paid for a subscription, less refunds. */
+  kept(subscriptionId: string): number {
+    return [...this.invoices.values()]
+      .filter((invoice) => invoice.subscription === subscriptionId)
+      .reduce((sum, invoice) => sum + this.payment(invoice.intent).amount - this.payment(invoice.intent).refunded, 0);
+  }
+
+  payment(id: string): Payment {
+    const payment = this.payments.get(id);
+    if (!payment) throw new StripeError(404, "resource_missing");
+    return payment;
+  }
+
+  /* ---------- Failure ---------- */
+
+  /** The caller dies at its nth write: either Stripe never got it, or it did and nobody heard the answer. */
+  crashAtWrite(at: number, when: "before" | "after"): void {
+    this.crash = { at: this.writes.length + at, when };
+  }
+
+  recover(): void {
+    this.crash = null;
+    this.down = false;
+  }
+
+  /** Stripe drops idempotency keys after about a day. */
+  forgetIdempotencyKeys(): void {
+    this.keys.clear();
+  }
+
+  /* ---------- HTTP ---------- */
+
+  private id(prefix: string): string {
+    return `${prefix}_${String(++this.lastId).padStart(6, "0")}`;
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let raw = "";
+    for await (const chunk of req) raw += String(chunk);
+    if (this.delayMs) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
+    if (this.down) return void req.socket.destroy();
+
+    const url = new URL(req.url ?? "/", "http://stripe");
+    const params = req.method === "POST" ? new URLSearchParams(raw) : url.searchParams;
+    const key = req.headers["idempotency-key"];
+    const saved = typeof key === "string" ? this.keys.get(key) : undefined;
+    let answer = saved;
+    if (!answer) {
+      const isWrite = req.method !== "GET";
+      if (isWrite && this.crash?.when === "before" && this.writes.length + 1 === this.crash.at) this.down = true;
+      if (this.down) return void req.socket.destroy();
+      try {
+        answer = { status: 200, body: this.route(req.method ?? "GET", url.pathname.replace("/v1/", ""), params) };
+        if (isWrite) {
+          this.writes.push(`${req.method} ${url.pathname}`);
+          this.onWrite?.(this.writes.length);
+        }
+      } catch (error) {
+        if (!(error instanceof StripeError)) throw error;
+        answer = { status: error.status, body: { error: { type: "invalid_request_error", code: error.code, message: error.code } } };
+      }
+      if (typeof key === "string") this.keys.set(key, answer);
+      if (isWrite && this.crash?.when === "after" && this.writes.length === this.crash.at) this.down = true;
+      if (this.down) return void req.socket.destroy();
+    }
+    res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
+  }
+
+  private route(method: string, path: string, params: URLSearchParams): unknown {
+    const [resource = "", id = "", action = ""] = path.replace("checkout/sessions", "sessions").replace("billing_portal/sessions", "portal").split("/");
+    switch (`${method} ${resource}${id && "/:id"}${action && `/${action}`}`) {
+      case "POST customers":
+        return { object: "customer", id: this.addCustomer(params.get("email") ?? "") };
+      case "POST portal":
+        return { object: "billing_portal.session", url: `https://billing.stripe.test/${params.get("customer")}` };
+      case "POST sessions": {
+        const sessionId = this.id("cs");
+        const session: Session = {
+          id: sessionId, status: "open", customer: params.get("customer"), price: params.get("line_items[0][price]") ?? "",
+          metadata: { org_id: params.get("subscription_data[metadata][org_id]") ?? "" }, success_url: params.get("success_url") ?? "", url: `https://checkout.stripe.test/${sessionId}`,
+        };
+        this.sessions.set(sessionId, session);
+        return this.sessionJson(session);
+      }
+      case "GET sessions":
+        return this.list([...this.sessions.values()].filter((s) => matches(s.status, params.get("status")) && matches(s.customer, params.get("customer"))), params, this.sessionJson);
+      case "POST sessions/:id/expire": {
+        const session = this.sessions.get(id);
+        if (session?.status !== "open") throw new StripeError(400, "checkout_session_not_open");
+        session.status = "expired";
+        return this.sessionJson(session);
+      }
+      case "GET subscriptions": {
+        const status = params.get("status");
+        const found = [...this.subscriptions.values()].filter((s) => matches(s.customer, params.get("customer")) && (status === "all" || (status ? s.status === status : s.status !== "canceled")));
+        return this.list(found, params, this.subscriptionJson);
+      }
+      case "GET subscriptions/:id":
+        return this.subscriptionJson(this.subscription(id));
+      case "DELETE subscriptions/:id": {
+        const subscription = this.subscription(id);
+        if (subscription.status === "canceled") throw new StripeError(404, "resource_missing");
+        subscription.status = "canceled";
+        return this.subscriptionJson(subscription);
+      }
+      case "GET invoices":
+        return this.list([...this.invoices.values()].filter((i) => matches(i.subscription, params.get("subscription"))), params, this.invoiceJson);
+      case "POST invoices/:id/void": {
+        const invoice = this.invoices.get(id);
+        if (invoice?.status !== "open") throw new StripeError(400, "invoice_not_open");
+        invoice.status = "void";
+        return this.invoiceJson(invoice);
+      }
+      case "GET invoice_payments":
+        return this.list([...this.invoices.values()].filter((i) => i.id === params.get("invoice") && i.status === "paid"), params, (i) => ({
+          object: "invoice_payment", id: `inpay_${i.id}`, status: "paid", payment: { type: "payment_intent", payment_intent: i.intent },
+        }));
+      case "GET payment_intents/:id": {
+        const payment = this.payment(id);
+        return { object: "payment_intent", id, latest_charge: { object: "charge", id: `ch_${id}`, amount_captured: payment.amount, amount_refunded: payment.refunded, disputed: payment.disputed } };
+      }
+      case "POST refunds": {
+        const intent = params.get("payment_intent") ?? "";
+        const payment = this.payment(intent);
+        const left = payment.amount - payment.refunded;
+        const amount = Number(params.get("amount") ?? left);
+        if (left === 0) throw new StripeError(400, "charge_already_refunded");
+        if (amount > left) throw new StripeError(400, "amount_too_large");
+        payment.refunded += amount;
+        const refund = { id: this.id("re"), payment_intent: intent, amount };
+        this.refunds.push(refund);
+        return { object: "refund", status: "succeeded", ...refund };
+      }
+      default:
+        throw new StripeError(404, `not faked: ${method} ${path}`);
+    }
+  }
+
+  private subscription(id: string): Subscription {
+    const subscription = this.subscriptions.get(id);
+    if (!subscription) throw new StripeError(404, "resource_missing");
+    return subscription;
+  }
+
+  /** Newest first and paged, as Stripe does it. */
+  private list<T extends { id: string }>(items: T[], params: URLSearchParams, toJson: (item: T) => unknown): unknown {
+    const newest = items.toSorted((x, y) => y.id.localeCompare(x.id));
+    const after = params.get("starting_after");
+    const from = after ? newest.findIndex((item) => item.id === after) + 1 : 0;
+    const limit = Number(params.get("limit") ?? 10);
+    return { object: "list", has_more: newest.length > from + limit, data: newest.slice(from, from + limit).map(toJson) };
+  }
+
+  private sessionJson = (s: Session) => ({ object: "checkout.session", id: s.id, mode: "subscription", status: s.status, customer: s.customer, success_url: s.success_url, url: s.status === "open" ? s.url : null });
+
+  private subscriptionJson = (s: Subscription) => ({
+    object: "subscription", id: s.id, customer: s.customer, status: s.status, metadata: s.metadata, start_date: s.start_date,
+    cancel_at: null, cancel_at_period_end: s.cancel_at_period_end, items: { object: "list", data: [{ id: `si_${s.id}`, price: { id: s.price } }] },
+  });
+
+  private invoiceJson = (i: Invoice) => ({
+    object: "invoice", id: i.id, status: i.status, amount_paid: i.status === "paid" ? i.amount : 0,
+    // Stripe's own period fields on a subscription invoice look back one period. Only the lines say what was paid for.
+    period_start: i.start, period_end: i.start, lines: { object: "list", has_more: false, data: [{ id: `il_${i.id}`, period: { start: i.start, end: i.end } }] },
+  });
+}
+
+const matches = (value: string | null, filter: string | null) => filter === null || value === filter;

@@ -10,6 +10,8 @@ const schema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_").optional(),
   STRIPE_PRICE_STUDIO: z.string().startsWith("price_").optional(),
   STRIPE_PRICE_AGENCY: z.string().startsWith("price_").optional(),
+  /** Only for tests: a local stand-in for Stripe's API. */
+  STRIPE_API_BASE: z.url().refine((url) => new URL(url).hostname === "127.0.0.1", "Only a local address is accepted").optional(),
   DEMO_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   DEMO_MAX_WORKSPACES: z.coerce.number().int().min(1).default(300),
   DEMO_PER_IP_PER_HOUR: z.coerce.number().int().min(1).default(6),
@@ -30,7 +32,7 @@ export function env(): Env {
   return cached;
 }
 
-export type StripeConfig = { secretKey: string; webhookSecret: string; prices: { studio: string; agency: string } };
+export type StripeConfig = { secretKey: string; webhookSecret: string; prices: { studio: string; agency: string }; apiBase?: string | undefined };
 
 /** Stripe is either fully configured or off. A half-configured one would take money and never confirm it. */
 export function stripeConfig(): StripeConfig | null {
@@ -40,5 +42,6 @@ export function stripeConfig(): StripeConfig | null {
     secretKey: e.STRIPE_SECRET_KEY,
     webhookSecret: e.STRIPE_WEBHOOK_SECRET,
     prices: { studio: e.STRIPE_PRICE_STUDIO, agency: e.STRIPE_PRICE_AGENCY },
+    apiBase: e.STRIPE_API_BASE,
   };
 }
