@@ -71,7 +71,7 @@ The database user must be allowed to create roles, because the first migration c
 
 - No email is sent. Invite links are passed on by hand, and there is no password reset or address verification.
 - The first agreement is recorded by the owner. Only changes to it are approved in the portal.
-- Stripe has been tested offline, with signed events and a local stand-in for its API, not against a real Stripe account.
+- Checkout, cancellation and refunds were tested in a real Stripe sandbox; webhook delivery only with signed events.
 - Dates are shown in UTC.
 
 ## Inspiration

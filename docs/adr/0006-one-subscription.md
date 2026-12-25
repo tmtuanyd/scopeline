@@ -31,9 +31,17 @@ The webhook now takes the same lock. When it sees a second live subscription it 
 - **What is refunded:** every payment on the other subscription for time after the kept one started. Earlier months were not paid twice. A month that overlaps only in part is refunded in full.
 - **Crashes:** the decision is stored before anything is cancelled. After the cancellation Stripe shows one subscription, so without that row the next run would not see that a refund is missing.
 - **No second refund:** Stripe keeps idempotency keys for about a day, so they only cover quick repeats. The rule that always holds is that each refund returns what is left of its payment. When nothing is left, there is nothing to send, and Stripe would refuse it.
-- **Left for a person:** no subscription that is paid up, a disputed payment (the bank may have returned the money already), and a payment made outside Stripe.
+- **Left for a person:** a workspace that has been deleted, no subscription that is paid up, a disputed payment (the bank may have returned the money already), and a payment made outside Stripe.
 
 Run it once after the fix is live, and again a day later. Pages opened before the fix can be paid until then; the first run closes those that have no customer.
+
+## Checked against Stripe
+
+`npm run test:stripe` runs the same promises against a Stripe sandbox, with a real browser paying on Stripe's checkout page. On the old code all four checkout cases failed, three of them with two live subscriptions. On the new code all four pass. When the old page is being paid at that very moment, Stripe refuses to close it and the new attempt is turned down.
+
+The repair settled 20 customers there although its process was killed twice. Read back from Stripe, each had one refund of the full 49.00 and one live subscription. The run also showed a case the stand-in had not: a workspace that no longer exists but still pays.
+
+Not run against Stripe: renewals over several months, a dispute, and webhook delivery. Those are covered by the stand-in and by signed events.
 
 ## Costs
 

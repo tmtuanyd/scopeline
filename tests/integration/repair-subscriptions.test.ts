@@ -212,6 +212,15 @@ describe("cases for a person", () => {
     expect(stripe.writes).toEqual([]);
   });
 
+  it("leaves the subscriptions of a deleted workspace alone and says so, in the preview too", async () => {
+    const orgId = randomUUID();
+    for (const days of [40, 10]) subscribe(orgId, "price_studio", daysAgo(days), 1);
+    for (const report of [await previewRepairs(config), await apply()]) {
+      expect(report).toMatchObject({ settlements: [], problems: [{ orgId, reason: expect.stringContaining("workspace is gone") }] });
+    }
+    expect(stripe.writes).toEqual([]);
+  });
+
   it("does not refund a disputed payment, and still settles the other customers", async () => {
     const [disputed, ...others] = await payingTwice(3);
     const invoice = [...stripe.invoices.values()].find((i) => i.subscription === disputed?.surplus.id);

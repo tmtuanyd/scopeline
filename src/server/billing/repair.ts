@@ -1,9 +1,9 @@
 import "server-only";
-import { eq, isNull } from "drizzle-orm";
+import { eq, inArray, isNull } from "drizzle-orm";
 import type Stripe from "stripe";
 import { ownerDb } from "@/server/db/client";
 import { lockFor } from "@/server/db/locks";
-import { subscriptionRepairs } from "@/server/db/schema";
+import { organizations, subscriptionRepairs } from "@/server/db/schema";
 import { env, type StripeConfig } from "@/server/env";
 import { byWorthKeeping, isLive, saveSubscription, snapshotOf, stripeClient, type SubscriptionSnapshot } from "./stripe";
 
@@ -59,10 +59,14 @@ async function collect<T extends { orgId: string }, R>(items: T[], problems: Pro
 async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions: Decision[]; problems: Problem[] }> {
   const decisions: Decision[] = [];
   const problems: Problem[] = [];
-  for (const [orgId, group] of await liveByWorkspace(stripe)) {
+  const groups = await liveByWorkspace(stripe);
+  const doubled = [...groups].filter(([, group]) => group.length > 1);
+  const existing = await ownerDb().select({ id: organizations.id }).from(organizations).where(inArray(organizations.id, doubled.map(([orgId]) => orgId)));
+  const exists = new Set(existing.map((org) => org.id));
+  for (const [orgId, group] of doubled) {
     const [keep, ...surplus] = group.toSorted(byWorthKeeping(config));
-    if (!keep || surplus.length === 0) continue;
-    if (keep.status === "active") decisions.push({ orgId, keep, surplus });
+    if (!exists.has(orgId)) problems.push({ orgId, reason: `The workspace is gone, but ${group.length} subscriptions still charge its customer. Decide by hand whether to end them all.` });
+    else if (keep?.status === "active") decisions.push({ orgId, keep, surplus });
     else problems.push({ orgId, reason: "None of the subscriptions is paid up. Decide by hand which one to keep." });
   }
   return { decisions, problems };

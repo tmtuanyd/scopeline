@@ -75,7 +75,7 @@ Goal: nobody pays twice, and those who do get their money back once.
 - Two open tabs, a second attempt before the webhook, many simultaneous clicks, and a payment at any moment during a new attempt all end in one subscription.
 - The repair settles 20 customers, touches nobody else, and ends the same after a crash at any write, a killed process, or two runs at once, also when Stripe has forgotten the idempotency keys.
 
-Verified by `tests/integration/double-subscription.test.ts` and `tests/integration/repair-subscriptions.test.ts` against the stand-in in `tests/fake-stripe.ts`. **Done, except a run against a real Stripe test account.**
+Verified by `tests/integration/double-subscription.test.ts` and `tests/integration/repair-subscriptions.test.ts` against the stand-in in `tests/fake-stripe.ts`, and by `tests/stripe/real-stripe.test.ts` in a real sandbox. **Done.**
 
 ### BE-4 REST API
 Goal: scripts get the same rules as the screens.

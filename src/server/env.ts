@@ -6,7 +6,7 @@ const schema = z.object({
   /** Public origin, for auth cookies, invite links and Stripe redirects. */
   APP_URL: z.url(),
   CRON_SECRET: z.string().min(16).optional(),
-  STRIPE_SECRET_KEY: z.string().startsWith("sk_test_", "Only Stripe test keys are accepted").optional(),
+  STRIPE_SECRET_KEY: z.string().regex(/^(sk|rk|rkcs)_test_/, "Only Stripe test keys are accepted").optional(),
   STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_").optional(),
   STRIPE_PRICE_STUDIO: z.string().startsWith("price_").optional(),
   STRIPE_PRICE_AGENCY: z.string().startsWith("price_").optional(),

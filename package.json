@@ -17,6 +17,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run --project unit",
     "test:integration": "tsx scripts/with-db.ts --test vitest run --project integration",
+    "test:stripe": "tsx --env-file=.env.stripe-test scripts/with-db.ts --test vitest run --project stripe",
     "test:e2e": "tsx scripts/with-db.ts playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
