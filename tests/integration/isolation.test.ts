@@ -24,7 +24,11 @@ beforeAll(async () => {
   b = await createTenant();
 });
 
-const tenantTables = Object.values(t).flatMap((value) => (is(value, PgTable) && "orgId" in getTableColumns(value) ? [getTableName(value)] : []));
+/** Names a workspace but belongs to the operator: the app roles have no rights on it at all. */
+const operatorTables: string[] = [getTableName(t.subscriptionRepairs)];
+const tenantTables = Object.values(t)
+  .flatMap((value) => (is(value, PgTable) && "orgId" in getTableColumns(value) ? [getTableName(value)] : []))
+  .filter((name) => !operatorTables.includes(name));
 const run = (actor: Actor, query: ReturnType<typeof sql>) => withActor(actor, (tx) => tx.execute(query));
 
 describe("every table", () => {
@@ -45,6 +49,12 @@ describe("every table", () => {
   it.each(tenantTables)("%s shows an owner no row of another tenant", async (table) => {
     const seen = await run(a.owner, sql`select distinct org_id from ${sql.identifier(table)}`);
     expect(seen.rows.filter((row) => row.org_id !== a.owner.orgId)).toEqual([]);
+  });
+
+  it.each(operatorTables)("%s is closed to the app roles", async (table) => {
+    for (const actor of [a.owner, a.client]) {
+      expect(await pgCode(run(actor, sql`select from ${sql.identifier(table)}`))).toBe(INSUFFICIENT_PRIVILEGE);
+    }
   });
 });
 

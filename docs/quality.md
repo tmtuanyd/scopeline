@@ -54,7 +54,7 @@ The board index barely matters at this size, because another index already narro
 - **One database login.** It owns the tables and drops to a limited role per transaction. Someone who can run their own SQL could undo that. See [decision 1](adr/0001-tenant-isolation.md).
 - **Addresses are not verified.** Nothing sends email, so anyone can register an address they do not own. An invite still needs its secret link.
 - **Rate limits per address trust `X-Forwarded-For`.** They only mean something behind a proxy that sets it.
-- **Stripe** was tested with signed events but not with a real account, and two checkouts finished in parallel would create two subscriptions.
+- **Stripe** was tested with signed events and a local stand-in for its API, written from the documentation, but not with a real account.
 - **The forecast is an estimate.** It counts a started task as half done, whatever its real state.
 - **Dates are UTC.** Someone far from it can see a decision dated a day off.
 - **Not measured:** interaction latency, load with many simultaneous users, and backups.

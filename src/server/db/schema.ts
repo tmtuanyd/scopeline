@@ -442,6 +442,22 @@ export const subscriptions = pgTable("subscriptions", {
   updatedAt: instant("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * One row per surplus subscription, written before it is cancelled. Once it is cancelled Stripe no longer shows
+ * two, so without this row a run that died before the refund would leave nothing to find. No foreign key: what is
+ * owed to a customer outlives their workspace.
+ */
+export const subscriptionRepairs = pgTable("subscription_repairs", {
+  subscriptionId: text("subscription_id").primaryKey(),
+  orgId: uuid("org_id").notNull(),
+  keptSubscriptionId: text("kept_subscription_id").notNull(),
+  /** When the kept one started. What was paid for time after this was paid twice. */
+  overlapFrom: instant("overlap_from").notNull(),
+  createdAt: createdAt(),
+  /** Set after the last refund. */
+  finishedAt: instant("finished_at"),
+});
+
 /* ---------- Infrastructure ---------- */
 
 /** One row per processed webhook event id. The primary key is what makes a redelivery a no-op. */

@@ -1,0 +1,159 @@
+import "server-only";
+import { eq, isNull } from "drizzle-orm";
+import type Stripe from "stripe";
+import { ownerDb } from "@/server/db/client";
+import { lockFor } from "@/server/db/locks";
+import { subscriptionRepairs } from "@/server/db/schema";
+import { env, type StripeConfig } from "@/server/env";
+import { byWorthKeeping, isLive, saveSubscription, snapshotOf, stripeClient, type SubscriptionSnapshot } from "./stripe";
+
+type Repair = typeof subscriptionRepairs.$inferSelect;
+type Decision = { orgId: string; keep: SubscriptionSnapshot; surplus: SubscriptionSnapshot[] };
+type Refund = { paymentIntent: string; amountMinor: number; currency: string };
+
+export type Settlement = { orgId: string; kept: string; cancelled: string; refunds: Refund[] };
+export type Problem = { orgId: string; reason: string };
+export type RepairReport = { settlements: Settlement[]; problems: Problem[] };
+
+/** What applyRepairs would do. Changes nothing. */
+export async function previewRepairs(config: StripeConfig): Promise<RepairReport> {
+  const stripe = stripeClient(config, { retries: 2 });
+  const { decisions, problems } = await decide(stripe, config);
+  const started = await unfinishedRepairs();
+  const isStarted = new Set(started.map((repair) => repair.subscriptionId));
+  const fresh = decisions.flatMap(repairsOf).filter((repair) => !isStarted.has(repair.subscriptionId));
+  const settlements = await collect([...started, ...fresh], problems, async (repair) => settlementOf(repair, await owed(stripe, repair)));
+  return { settlements, problems };
+}
+
+/**
+ * For each workspace with more than one subscription: keeps one, cancels the rest and returns what they cost.
+ *
+ * It can be stopped at any point and run again. The decision is stored before anything is cancelled, and every
+ * step first looks at Stripe to see whether it has been done. A refund returns what is left of a payment, so a
+ * second one finds nothing, even after Stripe has forgotten the idempotency key.
+ */
+export async function applyRepairs(config: StripeConfig): Promise<RepairReport> {
+  const stripe = stripeClient(config, { retries: 2 });
+  await closeCheckoutsWithoutCustomer(stripe);
+  const { decisions, problems } = await decide(stripe, config);
+  await collect(decisions, problems, (decision) => record(config, decision));
+  // Read back from the table, so this run also finishes what an earlier one started.
+  const settlements = await collect(await unfinishedRepairs(), problems, async (repair) => settlementOf(repair, await settle(stripe, repair)));
+  return { settlements, problems };
+}
+
+/** One customer's problem must not hold up the others, so failures are gathered instead of thrown. */
+async function collect<T extends { orgId: string }, R>(items: T[], problems: Problem[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  for (const item of items) {
+    try {
+      results.push(await work(item));
+    } catch (error) {
+      problems.push({ orgId: item.orgId, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return results;
+}
+
+async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions: Decision[]; problems: Problem[] }> {
+  const decisions: Decision[] = [];
+  const problems: Problem[] = [];
+  for (const [orgId, group] of await liveByWorkspace(stripe)) {
+    const [keep, ...surplus] = group.toSorted(byWorthKeeping(config));
+    if (!keep || surplus.length === 0) continue;
+    if (keep.status === "active") decisions.push({ orgId, keep, surplus });
+    else problems.push({ orgId, reason: "None of the subscriptions is paid up. Decide by hand which one to keep." });
+  }
+  return { decisions, problems };
+}
+
+const unfinishedRepairs = (): Promise<Repair[]> => ownerDb().select().from(subscriptionRepairs).where(isNull(subscriptionRepairs.finishedAt));
+
+const settlementOf = (repair: Repair, refunds: Refund[]): Settlement => ({ orgId: repair.orgId, kept: repair.keptSubscriptionId, cancelled: repair.subscriptionId, refunds });
+
+/** Reads every subscription in the account. Search would be shorter, but its index can be a minute behind. */
+async function liveByWorkspace(stripe: Stripe): Promise<Map<string, SubscriptionSnapshot[]>> {
+  const groups = new Map<string, SubscriptionSnapshot[]>();
+  for await (const subscription of stripe.subscriptions.list({ limit: 100 })) {
+    const snapshot = snapshotOf(subscription);
+    if (!snapshot || !isLive(snapshot.status)) continue;
+    groups.set(snapshot.orgId, [...(groups.get(snapshot.orgId) ?? []), snapshot]);
+  }
+  return groups;
+}
+
+const repairsOf = ({ orgId, keep, surplus }: Decision): Repair[] =>
+  surplus.map(({ id }) => ({ subscriptionId: id, orgId, keptSubscriptionId: keep.id, overlapFrom: new Date(keep.startedAt * 1000), createdAt: new Date(), finishedAt: null }));
+
+/** Also points the workspace at the kept subscription, so the webhook of the cancellation does not end its plan. */
+async function record(config: StripeConfig, decision: Decision): Promise<void> {
+  await ownerDb().transaction(async (tx) => {
+    await lockFor(tx, `plan:${decision.orgId}`);
+    await saveSubscription(tx, config, decision.keep);
+    await tx.insert(subscriptionRepairs).values(repairsOf(decision)).onConflictDoNothing();
+  });
+}
+
+async function settle(stripe: Stripe, repair: Repair): Promise<Refund[]> {
+  const surplus = await stripe.subscriptions.retrieve(repair.subscriptionId);
+  if (isLive(surplus.status)) {
+    // Days may have passed since the decision, and the customer may have cancelled the other one themselves.
+    const kept = await stripe.subscriptions.retrieve(repair.keptSubscriptionId);
+    if (kept.status !== "active") {
+      await ownerDb().delete(subscriptionRepairs).where(eq(subscriptionRepairs.subscriptionId, repair.subscriptionId));
+      throw new Error(`${kept.id} was to be kept but is ${kept.status} now. Nothing was cancelled.`);
+    }
+    await stripe.subscriptions.cancel(surplus.id, { prorate: false, invoice_now: false });
+  }
+  // Cancelled first, refunded second: a renewal in between would otherwise be charged after the last look.
+  for await (const invoice of invoicesPaidTwice(stripe, repair)) {
+    if (invoice.status === "open") await stripe.invoices.voidInvoice(invoice.id);
+  }
+  const refunds = await owed(stripe, repair);
+  for (const { paymentIntent, amountMinor } of refunds) {
+    const refund = await stripe.refunds.create(
+      // No amount: Stripe returns what is left, and refuses if that is nothing.
+      { payment_intent: paymentIntent, reason: "duplicate", metadata: { org_id: repair.orgId, kept_subscription: repair.keptSubscriptionId } },
+      { idempotencyKey: `repair:${paymentIntent}:${amountMinor}` },
+    );
+    if (refund.status === "failed" || refund.status === "canceled") throw new Error(`The refund of ${paymentIntent} is ${refund.status}.`);
+  }
+  await ownerDb().update(subscriptionRepairs).set({ finishedAt: new Date() }).where(eq(subscriptionRepairs.subscriptionId, repair.subscriptionId));
+  return refunds;
+}
+
+/** What has been paid for the same time twice and not yet returned. */
+async function owed(stripe: Stripe, repair: Repair): Promise<Refund[]> {
+  const refunds: Refund[] = [];
+  for await (const invoice of invoicesPaidTwice(stripe, repair)) {
+    for await (const { payment } of stripe.invoicePayments.list({ invoice: invoice.id, status: "paid", limit: 100 })) {
+      if (typeof payment.payment_intent !== "string") throw new Error(`${invoice.id} was not paid through Stripe. Refund it by hand.`);
+      const intent = await stripe.paymentIntents.retrieve(payment.payment_intent, { expand: ["latest_charge"] });
+      const charge = intent.latest_charge;
+      if (!charge || typeof charge === "string") throw new Error(`${intent.id} has no charge.`);
+      // The bank may already have returned this money. A refund on top would pay it back twice.
+      if (charge.disputed) throw new Error(`${intent.id} is disputed. Settle it by hand, then set finished_at in subscription_repairs.`);
+      const amountMinor = charge.amount_captured - charge.amount_refunded;
+      if (amountMinor > 0) refunds.push({ paymentIntent: intent.id, amountMinor, currency: intent.currency });
+    }
+  }
+  return refunds;
+}
+
+/** Judged by the lines: the period on the invoice itself is the one before the period it charges for. */
+async function* invoicesPaidTwice(stripe: Stripe, repair: Repair): AsyncGenerator<Stripe.Invoice & { id: string }> {
+  for await (const invoice of stripe.invoices.list({ subscription: repair.subscriptionId, limit: 100 })) {
+    const overlaps = invoice.lines.data.some((line) => line.period.end * 1000 > repair.overlapFrom.getTime());
+    if (invoice.id && overlaps) yield { ...invoice, id: invoice.id };
+  }
+}
+
+/** Checkout pages from before every workspace had its own customer. They stay payable for a day after the fix is live. */
+async function closeCheckoutsWithoutCustomer(stripe: Stripe): Promise<void> {
+  for await (const session of stripe.checkout.sessions.list({ status: "open", limit: 100 })) {
+    if (!session.customer && session.mode === "subscription" && session.success_url?.startsWith(`${env().APP_URL}/w/`)) {
+      await stripe.checkout.sessions.expire(session.id);
+    }
+  }
+}

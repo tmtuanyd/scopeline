@@ -45,6 +45,7 @@ Pages, server actions and API routes are thin. They call one service layer, whic
 | [Optimistic moves as a list replayed over the server's order](docs/adr/0003-optimistic-board.md) | A reducer to own instead of a library's cache |
 | [Webhooks as signals, with state read from Stripe](docs/adr/0004-billing-webhooks.md) | An extra request while a transaction is open |
 | [A private copy of the demo per visitor](docs/adr/0005-private-demo.md) | About 140 rows per visit, and a cleanup job |
+| [One subscription per workspace, checked with Stripe](docs/adr/0006-one-subscription.md), and a repair for those who paid twice | Up to five requests to Stripe while a lock is held |
 
 ## Checks
 
@@ -70,7 +71,7 @@ The database user must be allowed to create roles, because the first migration c
 
 - No email is sent. Invite links are passed on by hand, and there is no password reset or address verification.
 - The first agreement is recorded by the owner. Only changes to it are approved in the portal.
-- Stripe has been tested with signed events offline, not against a real Stripe account.
+- Stripe has been tested offline, with signed events and a local stand-in for its API, not against a real Stripe account.
 - Dates are shown in UTC.
 
 ## Inspiration

@@ -21,6 +21,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:explain": "tsx scripts/with-db.ts --test tsx scripts/explain.ts",
+    "billing:repair": "tsx --conditions=react-server scripts/repair-subscriptions.ts",
     "vercel-build": "npm run db:migrate && next build"
   },
   "dependencies": {
