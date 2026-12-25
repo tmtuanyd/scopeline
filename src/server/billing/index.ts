@@ -5,7 +5,7 @@ import { fitsPlan, PLANS, type Plan, type PlanId, type Usage } from "@/domain/pl
 import type { StaffActor } from "@/server/actor";
 import { authorize } from "@/server/authorize";
 import { ownerDb, withActor, type Tx } from "@/server/db/client";
-import { lockFor } from "@/server/db/locks";
+import { lockFor, tryLockFor } from "@/server/db/locks";
 import { subscriptions, user } from "@/server/db/schema";
 import { stripeConfig } from "@/server/env";
 import { currentPlan, currentUsage } from "@/server/services/plan-limits";
@@ -37,7 +37,9 @@ export async function changePlan(actor: StaffActor, workspace: Workspace, planId
     // The provider makes several requests while the lock is held. If the connection is lost anyway, the commit
     // fails and the visitor never receives the checkout address, so nobody can pay on it.
     await tx.execute(sql`select set_config('idle_in_transaction_session_timeout', '60s', true)`);
-    await lockFor(tx, `plan:${actor.orgId}`);
+    if (!(await tryLockFor(tx, `checkout:${actor.orgId}`))) {
+      throw new AppError("conflict", "This workspace's plan is already being changed. Try again in a moment.");
+    }
     const ofWorkspace = eq(subscriptions.orgId, actor.orgId);
     const [account] = await tx
       .select({ email: user.email, customerId: subscriptions.stripeCustomerId, subscriptionId: subscriptions.stripeSubscriptionId })
@@ -55,6 +57,7 @@ export async function changePlan(actor: StaffActor, workspace: Workspace, planId
 }
 
 async function applyPlan(tx: Tx, orgId: string, planId: PlanId, provider: BillingProvider["kind"]): Promise<void> {
+  await lockFor(tx, `plan:${orgId}`);
   const plan = PLANS[planId];
   if (!fitsPlan(plan, await currentUsage(tx, orgId))) {
     throw new AppError("plan_limit", `The ${plan.name} plan allows ${plan.activeProjects} active projects and ${plan.seats} seats. Archive projects or remove people first.`);

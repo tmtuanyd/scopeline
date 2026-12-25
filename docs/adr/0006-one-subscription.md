@@ -19,9 +19,9 @@ Options:
 2. **Stripe's own setting that limits a customer to one subscription.** It lives in the dashboard, outside the code and its tests.
 3. **One Stripe customer per workspace and at most one payable page, with Stripe asked each time.**
 
-Option 3. While holding the workspace's lock, the app closes the customer's open checkout pages, then asks Stripe for a subscription that has not ended, and only then makes a new page. The order matters: the other way round, a payment between the two steps would go unseen. If a page cannot be closed because it was paid a moment ago, no new page is made.
+Option 3. While holding the workspace's checkout lock, the app closes the customer's open checkout pages, then asks Stripe for a subscription that has not ended, and only then makes a new page. The order matters: the other way round, a payment between the two steps would go unseen. If a page cannot be closed because it is being paid, no new page is made and the visitor is told that a payment is in progress. A second click at the same time is refused at once instead of queueing: each one in the queue would hold a database connection while Stripe answers, and that slowed down every other request.
 
-The webhook now takes the same lock. When it sees a second live subscription it keeps the plan of the better one and logs an error, so the end of one no longer switches off a workspace that still pays for the other.
+The webhook now locks the workspace's plan. When it sees a second live subscription it keeps the plan of the better one and logs an error, so the end of one no longer switches off a workspace that still pays for the other.
 
 ## Repairing it
 
@@ -45,12 +45,13 @@ Not run against Stripe: renewals over several months, a dispute, and webhook del
 
 ## Costs
 
-- Choosing a plan makes up to five requests to Stripe while a database connection and the lock are held.
+- Choosing a plan makes up to five requests to Stripe while one database connection is held.
 - The repair reads every subscription in the account. Stripe's search would be quicker, but its index can be a minute behind.
 - One more table, closed to the app's roles.
 
 ## Not covered
 
+- Live keys. The app accepts Stripe test keys only, so the repair does too.
 - A subscription made by hand in the Stripe dashboard. The webhook logs it if it names a workspace.
 - Customers who paid twice in the past but have already ended one subscription themselves.
 - Money taken from a customer's credit balance.

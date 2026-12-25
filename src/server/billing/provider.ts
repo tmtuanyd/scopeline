@@ -18,7 +18,7 @@ export type PlanChange =
 /** The whole surface the app knows about billing. */
 export interface BillingProvider {
   readonly kind: "demo" | "stripe";
-  /** Called while holding the workspace's billing lock, so two calls for one workspace never overlap. */
+  /** Called while holding the workspace's checkout lock, so two calls for one workspace never overlap. */
   changePlan(account: BillingAccount, plan: PlanId): Promise<PlanChange>;
 }
 

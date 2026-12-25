@@ -8,7 +8,7 @@ import { applyStripeEvent, fetchSubscriptionFrom } from "@/server/billing/stripe
 import { ownerDb } from "@/server/db/client";
 import * as t from "@/server/db/schema";
 import { stripeConfig, type StripeConfig } from "@/server/env";
-import { createTenant, type Tenant } from "./helpers";
+import { createTenant, expectCode, type Tenant } from "./helpers";
 
 const stripe = new FakeStripe();
 let config: StripeConfig;
@@ -62,12 +62,31 @@ describe("a workspace that is on its way to paying", () => {
     expect(live()).toHaveLength(1);
   });
 
-  it("gets one payable page from many simultaneous clicks", async () => {
-    stripe.delayMs = 5;
-    const urls = await Promise.all(Array.from({ length: 8 }, () => choose("studio")));
+  it("gets one payable page from many simultaneous clicks, and the others hear so at once", async () => {
+    stripe.delayMs = 100;
+    // More clicks than the pool has connections: if they queued for the lock, everyone else would wait for Stripe too.
+    const clicks = Array.from({ length: 15 }, () => choose("studio").then((url) => ({ url }), (error: unknown) => ({ error })));
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await getBilling(a.owner);
+    expect(Date.now() - started, "another request had to wait").toBeLessThan(200);
+
+    const results = await Promise.all(clicks);
+    const urls = results.flatMap((r) => ("url" in r ? [r.url] : []));
+    expect(results.flatMap((r) => ("error" in r ? [(r.error as { code?: string }).code] : []))).toEqual(Array(14).fill("conflict"));
     urls.forEach(tryToPay);
     expect(live()).toHaveLength(1);
-    expect([...stripe.customers.values()]).toHaveLength(1);
+    expect(stripe.customers.size).toBe(1);
+  });
+
+  it("does not hear that nothing has changed when a payment is being processed", async () => {
+    const old = await choose("studio");
+    stripe.onRequest = () => {
+      stripe.onRequest = null; // the open page has been listed, and is paid before it can be closed
+      tryToPay(old);
+    };
+    await expectCode(choose("agency"), "conflict");
+    expect(live()).toHaveLength(1);
   });
 
   it("pays once, whenever the payment on the old page lands during a new attempt", async () => {

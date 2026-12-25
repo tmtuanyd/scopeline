@@ -38,10 +38,9 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
         const customer = account.customerId ?? (await createCustomer(stripe, account));
 
         // A checkout page stays payable for a day. Close the open ones first, then look for a subscription: in the
-        // other order, a payment between the two steps would go unseen. A page that was paid a moment ago cannot be
-        // closed. That is an error, and no new page is made.
+        // other order, a payment between the two steps would go unseen.
         for await (const session of stripe.checkout.sessions.list({ customer, status: "open", limit: 100 })) {
-          await stripe.checkout.sessions.expire(session.id);
+          await closePage(stripe, session.id);
         }
         // Ask Stripe, not our own table, which only knows about a payment once its webhook has arrived.
         for await (const subscription of stripe.subscriptions.list({ customer, limit: 100 })) {
@@ -60,10 +59,21 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
         if (!checkout.url) throw new Error("Stripe returned a checkout session without a URL");
         return { outcome: "redirect", url: checkout.url };
       } catch (error) {
+        if (error instanceof AppError) throw error;
         throw new AppError("unavailable", "Stripe is not answering. Your plan has not changed. Try again in a minute.", {}, { cause: error });
       }
     },
   };
+}
+
+/** Stripe refuses to close a page that is being paid or has just been paid. No new page may be made then. */
+async function closePage(stripe: Stripe, sessionId: string): Promise<void> {
+  try {
+    await stripe.checkout.sessions.expire(sessionId);
+  } catch (error) {
+    if (!(error instanceof Stripe.errors.StripeInvalidRequestError)) throw error;
+    throw new AppError("conflict", "A payment for this workspace is being processed. Reload this page in a minute to see your plan.", {}, { cause: error });
+  }
 }
 
 /** One customer per workspace, made before the first checkout. Without it, each checkout makes its own and they cannot be found together. */
