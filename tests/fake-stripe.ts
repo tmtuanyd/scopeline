@@ -4,6 +4,7 @@
  * write. It is written from Stripe's documentation: it shows that our logic holds, not that Stripe agrees.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 
 const DAY = 86_400;
@@ -13,7 +14,7 @@ type Session = { id: string; status: "open" | "complete" | "expired"; customer: 
 type Subscription = { id: string; customer: string; status: string; price: string; metadata: Record<string, string>; start_date: number; cancel_at_period_end: boolean };
 type Invoice = { id: string; subscription: string; status: string; amount: number; start: number; end: number; intent: string };
 type Payment = { id: string; amount: number; refunded: number; disputed: boolean };
-type Refund = { id: string; payment_intent: string; amount: number };
+type Refund = { id: string; payment_intent: string; amount: number; key: string };
 
 class StripeError extends Error {
   constructor(readonly status: number, readonly code: string) {
@@ -34,9 +35,13 @@ export class FakeStripe {
   /** Slows every answer, which widens the window for races. */
   delayMs = 0;
   onWrite: ((count: number) => void) | null = null;
+  /** Runs when a request has been handled but not yet answered. */
+  onRequest: (() => void) | null = null;
   private keys = new Map<string, { status: number; body: unknown }>();
   private down = false;
   private crash: { at: number; when: "before" | "after" } | null = null;
+  /** Ids are unique across test files, which share a database, and sort by age. */
+  private readonly account = randomBytes(4).toString("hex");
   private lastId = 0;
   private server = createServer((req, res) => void this.handle(req, res));
 
@@ -48,6 +53,17 @@ export class FakeStripe {
   async close(): Promise<void> {
     this.server.closeAllConnections();
     await new Promise((resolve) => this.server.close(resolve));
+  }
+
+  /** A new, empty account. */
+  reset(): void {
+    for (const map of [this.customers, this.sessions, this.subscriptions, this.invoices, this.payments, this.keys]) map.clear();
+    this.refunds = [];
+    this.writes = [];
+    this.onWrite = null;
+    this.onRequest = null;
+    this.delayMs = 0;
+    this.recover();
   }
 
   /* ---------- What happens on Stripe's side ---------- */
@@ -122,14 +138,14 @@ export class FakeStripe {
   /* ---------- HTTP ---------- */
 
   private id(prefix: string): string {
-    return `${prefix}_${String(++this.lastId).padStart(6, "0")}`;
+    return `${prefix}_${this.account}${String(++this.lastId).padStart(6, "0")}`;
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let raw = "";
     for await (const chunk of req) raw += String(chunk);
     if (this.delayMs) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
-    if (this.down) return void req.socket.destroy();
+    if (this.down) return unreachable(res);
 
     const url = new URL(req.url ?? "/", "http://stripe");
     const params = req.method === "POST" ? new URLSearchParams(raw) : url.searchParams;
@@ -139,9 +155,9 @@ export class FakeStripe {
     if (!answer) {
       const isWrite = req.method !== "GET";
       if (isWrite && this.crash?.when === "before" && this.writes.length + 1 === this.crash.at) this.down = true;
-      if (this.down) return void req.socket.destroy();
+      if (this.down) return unreachable(res);
       try {
-        answer = { status: 200, body: this.route(req.method ?? "GET", url.pathname.replace("/v1/", ""), params) };
+        answer = { status: 200, body: this.route(req.method ?? "GET", url.pathname.replace("/v1/", ""), params, String(key ?? "")) };
         if (isWrite) {
           this.writes.push(`${req.method} ${url.pathname}`);
           this.onWrite?.(this.writes.length);
@@ -152,12 +168,13 @@ export class FakeStripe {
       }
       if (typeof key === "string") this.keys.set(key, answer);
       if (isWrite && this.crash?.when === "after" && this.writes.length === this.crash.at) this.down = true;
-      if (this.down) return void req.socket.destroy();
+      if (this.down) return unreachable(res);
     }
+    this.onRequest?.();
     res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
   }
 
-  private route(method: string, path: string, params: URLSearchParams): unknown {
+  private route(method: string, path: string, params: URLSearchParams, key: string): unknown {
     const [resource = "", id = "", action = ""] = path.replace("checkout/sessions", "sessions").replace("billing_portal/sessions", "portal").split("/");
     switch (`${method} ${resource}${id && "/:id"}${action && `/${action}`}`) {
       case "POST customers":
@@ -208,7 +225,7 @@ export class FakeStripe {
         }));
       case "GET payment_intents/:id": {
         const payment = this.payment(id);
-        return { object: "payment_intent", id, latest_charge: { object: "charge", id: `ch_${id}`, amount_captured: payment.amount, amount_refunded: payment.refunded, disputed: payment.disputed } };
+        return { object: "payment_intent", id, currency: "usd", latest_charge: { object: "charge", id: `ch_${id}`, amount_captured: payment.amount, amount_refunded: payment.refunded, disputed: payment.disputed } };
       }
       case "POST refunds": {
         const intent = params.get("payment_intent") ?? "";
@@ -218,7 +235,7 @@ export class FakeStripe {
         if (left === 0) throw new StripeError(400, "charge_already_refunded");
         if (amount > left) throw new StripeError(400, "amount_too_large");
         payment.refunded += amount;
-        const refund = { id: this.id("re"), payment_intent: intent, amount };
+        const refund = { id: this.id("re"), payment_intent: intent, amount, key };
         this.refunds.push(refund);
         return { object: "refund", status: "succeeded", ...refund };
       }
@@ -255,5 +272,8 @@ export class FakeStripe {
     period_start: i.start, period_end: i.start, lines: { object: "list", has_more: false, data: [{ id: `il_${i.id}`, period: { start: i.start, end: i.end } }] },
   });
 }
+
+/** For a caller that died. The header stops the SDK from retrying, which a dead caller would not do either. */
+const unreachable = (res: ServerResponse) => void res.writeHead(500, { "content-type": "application/json", "stripe-should-retry": "false" }).end('{"error":{"message":"crashed"}}');
 
 const matches = (value: string | null, filter: string | null) => filter === null || value === filter;

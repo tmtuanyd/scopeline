@@ -1,6 +1,13 @@
 import type { PlanId } from "@/domain/plans";
 
-export type BillingAccount = { orgId: string; slug: string; email: string; customerId: string | null; subscriptionId: string | null };
+export type BillingAccount = {
+  orgId: string;
+  slug: string;
+  email: string;
+  customerId: string | null;
+  subscriptionId: string | null;
+  saveCustomer: (customerId: string) => Promise<void>;
+};
 
 export type PlanChange =
   /** The provider confirmed the change on the spot. */
@@ -11,6 +18,7 @@ export type PlanChange =
 /** The whole surface the app knows about billing. */
 export interface BillingProvider {
   readonly kind: "demo" | "stripe";
+  /** Called while holding the workspace's billing lock, so two calls for one workspace never overlap. */
   changePlan(account: BillingAccount, plan: PlanId): Promise<PlanChange>;
 }
 
