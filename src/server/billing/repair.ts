@@ -1,9 +1,9 @@
 import "server-only";
-import { eq, inArray, isNull } from "drizzle-orm";
+import { eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type Stripe from "stripe";
 import { ownerDb } from "@/server/db/client";
-import { lockFor } from "@/server/db/locks";
-import { organizations, subscriptionRepairs } from "@/server/db/schema";
+import { lockFor, tryLockFor } from "@/server/db/locks";
+import { organizations, subscriptionRepairs, subscriptions } from "@/server/db/schema";
 import { env, type StripeConfig } from "@/server/env";
 import { byWorthKeeping, isLive, isPaidUp, planOf, saveSubscription, snapshotOf, stripeClient, type SubscriptionSnapshot } from "./stripe";
 
@@ -13,17 +13,18 @@ type Refund = { paymentIntent: string; amountMinor: number; currency: string };
 
 export type Settlement = { orgId: string; kept: string; cancelled: string; refunds: Refund[] };
 export type Problem = { orgId: string; reason: string };
-export type RepairReport = { settlements: Settlement[]; problems: Problem[] };
+export type RepairReport = { restored?: string[]; settlements: Settlement[]; problems: Problem[] };
 
 /** What applyRepairs would do. Changes nothing. */
 export async function previewRepairs(config: StripeConfig): Promise<RepairReport> {
   const stripe = stripeClient(config, { retries: 2 });
-  const { decisions, problems } = await decide(stripe, config);
+  const { decisions, problems, missing } = await decide(stripe, config);
+  const restored = missing.map((s) => s.orgId);
   const started = await unfinishedRepairs();
   const isStarted = new Set(started.map((repair) => repair.subscriptionId));
   const fresh = decisions.flatMap(repairsOf).filter((repair) => !isStarted.has(repair.subscriptionId));
   const settlements = await collect([...started, ...fresh], problems, async (repair) => settlementOf(repair, await owed(stripe, repair)));
-  return { settlements, problems };
+  return { settlements, problems, ...(restored.length && { restored }) };
 }
 
 /**
@@ -36,11 +37,12 @@ export async function previewRepairs(config: StripeConfig): Promise<RepairReport
 export async function applyRepairs(config: StripeConfig): Promise<RepairReport> {
   const stripe = stripeClient(config, { retries: 2 });
   await closeCheckoutsWithoutCustomer(stripe);
-  const { decisions, problems } = await decide(stripe, config);
+  const { decisions, problems, missing } = await decide(stripe, config);
+  const restored = await collect(missing, problems, (candidate) => restoreSingle(stripe, config, candidate));
   await collect(decisions, problems, (decision) => record(stripe, config, decision));
   // Read back from the table, so this run also finishes what an earlier one started.
   const settlements = await collect(await unfinishedRepairs(), problems, async (repair) => settlementOf(repair, await settle(stripe, config, repair)));
-  return { settlements, problems };
+  return { settlements, problems, ...(restored.length && { restored }) };
 }
 
 /** One customer's problem must not hold up the others, so failures are gathered instead of thrown. */
@@ -56,9 +58,12 @@ async function collect<T extends { orgId: string }, R>(items: T[], problems: Pro
   return results;
 }
 
-async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions: Decision[]; problems: Problem[] }> {
+async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions: Decision[]; problems: Problem[]; missing: SubscriptionSnapshot[] }> {
   const decisions: Decision[] = [];
   const problems: Problem[] = [];
+  const reviews = await ownerDb().select({ orgId: subscriptions.orgId, reason: subscriptions.resumeReview })
+    .from(subscriptions).where(isNotNull(subscriptions.resumeReview));
+  for (const { orgId, reason } of reviews) if (reason) problems.push({ orgId, reason });
   const groups = await liveByWorkspace(stripe);
   const doubled = [...groups].filter(([, group]) => group.length > 1);
   const existing = await ownerDb().select({ id: organizations.id }).from(organizations).where(inArray(organizations.id, doubled.map(([orgId]) => orgId)));
@@ -71,7 +76,32 @@ async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions
     else if (keep && isPaidUp(keep.status)) decisions.push({ orgId, keep, surplus });
     else problems.push({ orgId, reason: "None of the subscriptions is paid up. Decide by hand which one to keep." });
   }
-  return { decisions, problems };
+  const missing: SubscriptionSnapshot[] = [];
+  const singles = [...groups].filter(([, group]) => group.length === 1).map(([orgId]) => orgId);
+  if (singles.length) {
+    const rows = await ownerDb().select().from(subscriptions).where(inArray(subscriptions.orgId, singles));
+    for (const row of rows) {
+      const candidate = groups.get(row.orgId)?.[0];
+      if (candidate && row.provider === "stripe" && row.plan === "solo" && !row.stripeSubscriptionId &&
+          !row.pendingPauseId && planOf(config, candidate) !== "solo") missing.push(candidate);
+    }
+  }
+  return { decisions, problems, missing };
+}
+
+// Round 1 could drop to Solo on cancellation even though one paid subscription survived.
+async function restoreSingle(stripe: Stripe, config: StripeConfig, candidate: SubscriptionSnapshot) {
+  return ownerDb().transaction(async (tx) => {
+    const { orgId } = candidate;
+    if (!(await tryLockFor(tx, `checkout:${orgId}`))) throw new Error("Checkout in progress. Retry repair.");
+    await lockFor(tx, `plan:${orgId}`);
+    const [row] = await tx.select().from(subscriptions).where(eq(subscriptions.orgId, orgId));
+    const current = snapshotOf(await stripe.subscriptions.retrieve(candidate.id));
+    if (!row || row.provider !== "stripe" || row.plan !== "solo" || row.stripeSubscriptionId || row.pendingPauseId ||
+        current?.orgId !== orgId || planOf(config, current) === "solo") throw new Error("Subscription changed. Retry repair.");
+    await saveSubscription(tx, config, current);
+    return orgId;
+  });
 }
 
 /** The same two purchases as an upgrade by accident, but in the order of someone who wants a smaller plan. */

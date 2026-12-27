@@ -44,7 +44,7 @@ export class FakeStripe {
   delayMs = 0;
   onWrite: ((count: number) => void) | null = null;
   /** Runs when a request has been handled but not yet answered. */
-  onRequest: (() => void) | null = null;
+  onRequest: (() => void | Promise<void>) | null = null;
   private keys = new Map<string, { status: number; body: unknown }>();
   private down = false;
   private crash: { at: number; when: "before" | "after" } | null = null;
@@ -126,6 +126,19 @@ export class FakeStripe {
     }
   }
 
+  // Simulate a portal using the configuration active when the customer confirms.
+  changeInPortal(id: string, price: string) {
+    const config = this.portalSettings.find((s) => this.lastPortal ? s.id === this.lastPortal : s.is_default);
+    if (!config?.canChangePlan) throw new Error("Plan changes disabled");
+    const sub = this.subscription(id);
+    sub.price = price;
+    if (sub.status === "trialing" && config.onTrial !== "continue_trial") {
+      this.addInvoice(sub, now());
+      sub.status = "active";
+      sub.period_end = now() + 30 * DAY;
+    }
+  }
+
   live(orgId: string): Subscription[] {
     return [...this.subscriptions.values()].filter((s) => s.metadata.org_id === orgId && s.status !== "canceled");
   }
@@ -195,7 +208,7 @@ export class FakeStripe {
       if (isWrite && this.crash?.when === "after" && this.writes.length === this.crash.at) this.down = true;
       if (this.down) return unreachable(res);
     }
-    this.onRequest?.();
+    await this.onRequest?.();
     res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
   }
 

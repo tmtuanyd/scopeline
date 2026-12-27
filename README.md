@@ -63,7 +63,7 @@ npm run db:explain                  # cost of the main reads with and without th
 
 Any Node host with a Postgres database works. `.env.example` describes each variable; `DATABASE_URL`, `BETTER_AUTH_SECRET` and `APP_URL` are required.
 
-- **Vercel:** `vercel-build` applies the migrations and `vercel.json` schedules the demo cleanup, which needs `CRON_SECRET`.
+- **Vercel:** `vercel-build` applies the migrations and `vercel.json` schedules daily cleanup and billing recovery, which need `CRON_SECRET`.
 - **Container:** the `Dockerfile` has a `migrate` target and the app itself. CI builds both images, migrates an empty database and opens the app.
 
 The database user must be allowed to create roles, because the first migration creates the two that requests run under.
@@ -78,3 +78,11 @@ The database user must be allowed to create roles, because the first migration c
 ## Inspiration
 
 The board and command menu learned from Linear, and the calm client pages from Basecamp. The lane chart is a bullet graph, Stephen Few's design, turned so that all targets line up. No code was copied from other projects. Fonts and icons are in [CREDITS](CREDITS.md); the code is under the [MIT licence](LICENSE).
+
+### Billing operations
+
+Run `npm run billing:repair` to preview duplicates, missing subscriptions and invoice reviews. Use `npm run billing:repair -- --apply` after checking the preview. The apply command can cancel and refund duplicate subscriptions. Restoring a single missing subscription only changes Postgres. If a return crossed a renewal, check the original unused duration and Stripe invoice history before settling any credit. Clear that workspace's `subscriptions.resume_review` after resolving it.
+
+The daily cleanup cron retries interrupted billing operations. A workspace request can also trigger recovery. Optional reminders use Resend when both `RESEND_API_KEY` and `BILLING_EMAIL_FROM` are configured. Use an address on a verified sending domain. The job contacts active owners with verified email addresses within 48 hours of reopening. Demo workspaces are excluded. Local tests inject a fake mailer.
+
+The Stripe sandbox suite includes an optional calendar-month test gated by `STRIPE_TEST_CLOCK=1`. It requires a sandbox key with test clock permissions. The local integration and Playwright suites need no Stripe key.

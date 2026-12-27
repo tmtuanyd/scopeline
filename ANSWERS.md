@@ -8,7 +8,7 @@ I went back to the Round 1 code and tried all three. I could reproduce each one.
 
 He gets Solo for free in the app and keeps paying for B every month. The webhook saw that A had ended and put him on Solo without checking for another subscription. By then the repair script couldn't help either. It only looks for workspaces with two or more live subscriptions, and he was down to one.
 
-I changed the webhook in `src/server/billing/stripe.ts` to remember both Stripe customers and check their subscriptions when A ends. That matters when Stripe hasn't indexed B yet. That still leaves customers who were already on Solo when I made the fix. They'll stay there until B renews.
+I changed the webhook in `src/server/billing/stripe.ts` to remember both Stripe customers and check their subscriptions when A ends. That matters when Stripe hasn't indexed B yet. For customers already on Solo, `src/server/billing/repair.ts` can now reconnect B without waiting for the next payment. I tested that with fake Stripe. I haven't run the repair on customer data.
 
 **2. He bought Agency first, then Studio. Which one does the script keep?**
 
@@ -22,7 +22,7 @@ The repair script in `src/server/billing/repair.ts` now leaves both subscription
 
 In Round 1 they waited five seconds and got an error. My original test had one person clicking over and over in the same workspace. I only saw the problem once I tried it across different workspaces. Each checkout held a database connection while it waited for Stripe, and we had ten connections for the whole app.
 
-I moved checkout in `src/server/billing/index.ts` to a separate pool in `src/server/db/client.ts`. With 50 workspaces and a five-second delay per Stripe request, the queries for the board took under half a second in the integration test. A lot of those 50 buyers still have to retry.
+I moved checkout in `src/server/billing/index.ts` to a separate pool in `src/server/db/client.ts`. With 50 workspaces and a five-second delay per Stripe request, the queries for the board took under half a second in the integration test. All 50 first-time buyers got checkout pages. The last ones waited about 50 seconds. That test measures getting a checkout page, not completing a payment.
 
 ## How pausing works
 
@@ -56,6 +56,6 @@ I used the fake Stripe for the latest fixes, including recovery without a webhoo
 
 ## What's still open
 
-If the server dies during a pause or return, the next workspace request checks Stripe. Until we can confirm the result, you can read but can't save changes. If Stripe stays unreachable after accepting a return, some paid time can pass before you get write access back.
+If the server dies during a pause or return, the next workspace request checks Stripe. Until we can confirm the result, you can read but can't save changes. I simulated a two-day outage after Stripe accepted a return. The app gave those two days back on recovery. If a new invoice has already been issued, the repair report flags the account for a person to check before making any adjustment.
 
-There's no reminder email before the workspace reopens.
+I tested the reminder with a fake mailer. It needs a configured sender and a verified owner email. I also added Stripe tests for a full month on a test clock and a paid renewal. I haven't run those against Stripe.

@@ -44,8 +44,8 @@ Stripe's customer portal has two settings that get around all this: its own paus
 
 ## Not covered
 
-- If Stripe accepts a return and then stays unreachable, paid time can run while the workspace is still read-only.
+- Recovery restores the unused seconds if the return went through and the trial is still running. If Stripe has already rolled into another period, access reopens and the repair report records the original duration for manual reconciliation.
 - Someone who changes `trial_end` by hand in the Stripe dashboard changes the pause with it.
 - Stripe may email customers that a "trial" is ending. The text can be changed in the dashboard.
-- Nobody is reminded before a pause ends and charging starts again. The app sends no email yet.
+- Reminder delivery requires a configured sender and a verified workspace owner. No email goes out by default.
 - The pause has not run for a whole month on Stripe. See `ANSWERS.md` for what was run.

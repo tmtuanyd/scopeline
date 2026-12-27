@@ -33,6 +33,8 @@ The webhook now locks the workspace's plan. When it sees a second live subscript
 - **No second refund:** Stripe keeps idempotency keys for about a day, so they only cover quick repeats. The rule that always holds is that each refund returns what is left of its payment. When nothing is left, there is nothing to send, and Stripe would refuse it.
 - **Left for a person:** a workspace that has been deleted, no subscription that is paid up, a disputed payment (the bank may have returned the money already), and a payment made outside Stripe.
 
+If a Stripe workspace fell back to Solo with no subscription ID, the script also checks for a single surviving paid subscription. Apply rechecks the customer under both locks and restores access without issuing a Stripe write. An interrupted return that crossed a renewal shows up as a manual invoice review.
+
 Run it once after the fix is live, and again a day later. Pages opened before the fix can be paid until then; the first run closes those that have no customer.
 
 ## Checked against Stripe

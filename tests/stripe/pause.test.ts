@@ -39,8 +39,8 @@ beforeEach(async () => {
 const webhook = (id: string) =>
   applyStripeEvent({ id: `evt_${randomUUID()}`, type: "customer.subscription.updated", data: { object: { id, metadata: { org_id: a.owner.orgId } } } } as unknown as Stripe.Event, config, fetchSubscriptionFrom(config), findLiveFrom(config));
 
-async function subscribe(): Promise<Stripe.Subscription> {
-  const customer = await stripe.customers.create({ email: "owner@example.com", payment_method: "pm_card_visa", invoice_settings: { default_payment_method: "pm_card_visa" } });
+async function subscribe(clock?: string): Promise<Stripe.Subscription> {
+  const customer = await stripe.customers.create({ ...(clock && { test_clock: clock }), email: "owner@example.com", payment_method: "pm_card_visa", invoice_settings: { default_payment_method: "pm_card_visa" } });
   const subscription = await stripe.subscriptions.create({ customer: customer.id, items: [{ price: config.prices.studio }], metadata: { org_id: a.owner.orgId } });
   await webhook(subscription.id);
   return subscription;
@@ -75,6 +75,12 @@ it("moves the next charge past the pause, takes it back on return, and then char
   // Stripe leaves a renewal as a draft for an hour. It is owed already.
   expect(renewal?.status).toBe("draft");
   await expectCode(pausePlan(a.owner, a.workspace, 1), "conflict");
+  if (!renewal?.id) throw new Error("Missing renewal invoice");
+  const finalized = await stripe.invoices.finalizeInvoice(renewal.id, { auto_advance: false });
+  if (finalized.status === "open") await stripe.invoices.pay(renewal.id);
+  await expect.poll(async () => (await stripe.invoices.retrieve(renewal.id)).status).toBe("paid");
+  expect((await stripe.invoices.retrieve(renewal.id)).amount_paid).toBe(4900);
+  expect(await charges(before.id)).toHaveLength(2);
 });
 
 it("refuses someone with an open invoice, and changes nothing", async () => {
@@ -119,3 +125,29 @@ it("follows the second subscription when the customer ends the first one himself
   const [row] = await ownerDb().select().from(t.subscriptions).where(eq(t.subscriptions.orgId, a.owner.orgId));
   expect(row).toMatchObject({ plan: "studio", stripeSubscriptionId: second.id });
 }, 200_000);
+
+it.runIf(process.env.STRIPE_TEST_CLOCK === "1")("keeps a full calendar month free and collects one renewal after the paid time", async () => {
+  const clocks = stripe.testHelpers.testClocks;
+  const clock = await clocks.create({ frozen_time: Math.floor(Date.now() / 1000) });
+  const advance = async (time: number) => {
+    await clocks.advance(clock.id, { frozen_time: time });
+    await expect.poll(async () => (await clocks.retrieve(clock.id)).status, { interval: 2000, timeout: 60000 }).toBe("ready");
+  };
+  try {
+    const sub = await subscribe(clock.id);
+    await pausePlan(a.owner, a.workspace, 1);
+    const paused = await read(sub.id);
+    const until = Number(paused.metadata.paused_until);
+    expectNear(until, addMonths(new Date(), 1).getTime() / 1000);
+    await advance(until);
+    expect(await charges(sub.id)).toHaveLength(1);
+    await advance(endOf(paused) - 1);
+    expect(await charges(sub.id)).toHaveLength(1);
+    await advance(endOf(paused) + 7200);
+    const invoices = await charges(sub.id);
+    expect(invoices).toHaveLength(2);
+    expect(invoices[0]).toMatchObject({ status: "paid", amount_paid: 4900 });
+  } finally {
+    await clocks.del(clock.id);
+  }
+}, 300_000);

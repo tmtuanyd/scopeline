@@ -112,10 +112,11 @@ describe("a lost database connection during checkout", () => {
   it("gives the visitor no page to pay on, and the next attempt works", async () => {
     let requests = 0;
     let killed: Promise<number | null> | null = null;
-    stripe.onRequest = () => {
+    stripe.onRequest = async () => {
       if (++requests !== 2) return; // the customer is stored by now, and the next thing the database hears is the commit
-      const cut = sql`select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'`;
-      killed = ownerDb().execute(cut).then((result) => result.rowCount); // Drizzle sends a query only once it is awaited
+      const cut = sql`select pg_terminate_backend(pid, 2000) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'`;
+      killed = ownerDb().execute(cut).then((result) => result.rowCount);
+      await killed; // Drop the connection before the checkout response is released.
     };
     stripe.delayMs = 50;
     await expect(choose("studio")).rejects.toThrow();

@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { maintainBilling } from "@/server/billing/maintenance";
 import { deleteExpiredDemos } from "@/server/demo/provision";
 import { env } from "@/server/env";
 import { log } from "@/server/log";
@@ -12,5 +13,5 @@ export async function GET(request: Request): Promise<Response> {
   if (!secret || !timingSafeEqual(digest(given), digest(`Bearer ${secret}`))) return new Response("Not found", { status: 404 });
   const deleted = await deleteExpiredDemos();
   log.info("demo cleanup", { deleted });
-  return Response.json({ deleted });
+  return Response.json({ deleted, billing: await maintainBilling() });
 }

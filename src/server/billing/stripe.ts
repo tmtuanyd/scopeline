@@ -50,16 +50,16 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
         if (!account.customerId && plan === "solo") return { outcome: "applied" };
         const customer = account.customerId ?? (await createCustomer(stripe, account));
 
-        // A checkout page stays payable for a day. Close the open ones first, then look for a subscription: in the
-        // other order, a payment between the two steps would go unseen.
-        await closeOpenPages(stripe, customer);
-        // Ask Stripe, not our own table, which only knows about a payment once its webhook has arrived.
-        for await (const subscription of stripe.subscriptions.list({ customer, limit: 100 })) {
-          if (isLive(subscription.status)) return openPortal({ customerId: customer, status: subscription.status, periodEnd: periodEndOf(subscription) });
+        // A newly created customer cannot have an older checkout. Existing customers still
+        // need the expiry and subscription checks in that order, including on a retry.
+        if (account.customerId) {
+          await closeOpenPages(stripe, customer);
+          for await (const subscription of stripe.subscriptions.list({ customer, limit: 100 })) {
+            if (isLive(subscription.status)) return openPortal({ customerId: customer, status: subscription.status, periodEnd: periodEndOf(subscription) });
+          }
+          const [elsewhere] = await findLive(account.orgId, account.billingCustomers);
+          if (elsewhere) return openPortal(elsewhere);
         }
-        // Checkouts from before every workspace had one customer may have left a subscription on another customer.
-        const [elsewhere] = account.customerId ? await findLive(account.orgId, account.billingCustomers) : [];
-        if (elsewhere) return openPortal(elsewhere);
         if (plan === "solo") return { outcome: "applied" };
 
         const checkout = await stripe.checkout.sessions.create({
@@ -103,7 +103,7 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
       const id = await orUnavailable("Reload this page to see whether your plan is back.", async () => {
         const { subscription } = await findOnly(account);
         if (subscription && isPaused(subscription)) {
-          await markPending(account.orgId, subscription.id);
+          await markPending(account.orgId, subscription.id, subscription.unusedSeconds);
           await stripe.subscriptions.update(subscription.id, {
             trial_end: secondsNow() + subscription.unusedSeconds, proration_behavior: "none", metadata: { [PAUSED_UNTIL]: "", [UNUSED_SECONDS]: "" },
           });
@@ -351,7 +351,7 @@ export async function applyStripeEvent(event: Stripe.Event, config: Pick<StripeC
     if (!recorded) return "duplicate";
     await lockFor(tx, `plan:${signal.orgId}`);
     const [org] = await tx
-      .select({ id: organizations.id, currentId: subscriptions.stripeSubscriptionId, pending: subscriptions.pendingPauseId, customer: subscriptions.stripeCustomerId, customers: subscriptions.billingCustomers })
+      .select({ id: organizations.id, currentId: subscriptions.stripeSubscriptionId, pending: subscriptions.pendingPauseId, resume: subscriptions.pendingResumeSeconds, customer: subscriptions.stripeCustomerId, customers: subscriptions.billingCustomers })
       .from(organizations)
       .leftJoin(subscriptions, eq(subscriptions.orgId, organizations.id))
       .where(eq(organizations.id, signal.orgId));
@@ -369,17 +369,17 @@ export async function applyStripeEvent(event: Stripe.Event, config: Pick<StripeC
     }
     const [kept = changed] = candidates.toSorted(byWorthKeeping(config));
     await saveSubscription(tx, config, kept);
-    const recovered = org.pending === changed.id && await tryLockFor(tx, `checkout:${org.id}`);
+    const recovered = org.resume === null && org.pending === changed.id && await tryLockFor(tx, `checkout:${org.id}`);
     await tx.update(subscriptions).set({ billingCustomers: customers, ...(recovered && { pendingPauseId: null }) }).where(eq(subscriptions.orgId, org.id));
     return "applied";
   });
 }
 
 // Commit independently of checkout so a lost Stripe response cannot leave writes enabled.
-async function markPending(orgId: string, id: string) {
+async function markPending(orgId: string, id: string, pendingResumeSeconds: number | null = null) {
   await ownerDb().transaction(async (tx) => {
     await lockFor(tx, `pause:${orgId}`);
-    await tx.update(subscriptions).set({ pendingPauseId: id }).where(eq(subscriptions.orgId, orgId));
+    await tx.update(subscriptions).set({ pendingPauseId: id, pendingResumeSeconds }).where(eq(subscriptions.orgId, orgId));
   });
 }
 
@@ -387,13 +387,30 @@ async function markPending(orgId: string, id: string) {
 export async function recoverPause(orgId: string): Promise<Date | null> {
   const config = stripeConfig();
   if (!config) throw new AppError("unavailable", "Billing is unavailable.");
-  return whileStripeAnswers("checkout", async (tx) => {
+  return whileStripeAnswers("recovery", async (tx) => {
     if (!(await tryLockFor(tx, `checkout:${orgId}`))) throw new AppError("conflict", "Billing is being updated.");
     const where = eq(subscriptions.orgId, orgId);
     await lockFor(tx, `plan:${orgId}`);
     const [row] = await tx.select().from(subscriptions).where(where);
     if (row?.pendingPauseId) {
-      await refreshPause(tx, config, fetchSubscriptionFrom(config), orgId, row.stripeSubscriptionId ?? row.pendingPauseId);
+      const fetch = fetchSubscriptionFrom(config);
+      const id = row.stripeSubscriptionId ?? row.pendingPauseId;
+      if (row.pendingResumeSeconds && id === row.pendingPauseId) {
+        const current = await fetch(id);
+        // A lost return response can consume paid seconds while the workspace is locked.
+        // Restore the remaining duration once, only while the same trial is still running.
+        const target = secondsNow() + row.pendingResumeSeconds;
+        if (current?.orgId !== orgId) throw new AppError("unavailable", "Unable to verify the return.");
+        if (current.status !== "trialing" || current.periodEnd <= secondsNow()) {
+          // Do not rewrite a cycle Stripe has already invoiced. Restore access and retain the evidence.
+          const reason = `${id} changed billing periods during recovery. Check invoices and restore the ${row.pendingResumeSeconds} unused seconds from the return.`;
+          await tx.update(subscriptions).set({ resumeReview: reason }).where(where);
+          log.warn("return needs an invoice review", { orgId, id });
+        } else if (current.pausedUntil === null && target > current.periodEnd) {
+          await stripeClient(config, { retries: 0 }).subscriptions.update(id, { trial_end: target, proration_behavior: "none" });
+        }
+      }
+      await refreshPause(tx, config, fetch, orgId, id);
     }
     const [fresh] = await tx.select().from(subscriptions).where(where);
     return fresh?.pausedUntil && fresh.pausedUntil > new Date() ? fresh.pausedUntil : null;
@@ -410,7 +427,7 @@ async function refreshPause(tx: Tx, config: Pick<StripeConfig, "prices">, fetchS
   const snapshot = await fetchSubscription(id);
   if (snapshot?.orgId !== orgId) throw new AppError("unavailable", "Could not verify the workspace subscription.");
   await saveSubscription(tx, config, snapshot);
-  await tx.update(subscriptions).set({ pendingPauseId: null }).where(eq(subscriptions.orgId, orgId));
+  await tx.update(subscriptions).set({ pendingPauseId: null, pendingResumeSeconds: null }).where(eq(subscriptions.orgId, orgId));
 }
 
 export async function saveSubscription(tx: Tx, config: Pick<StripeConfig, "prices">, snapshot: SubscriptionSnapshot): Promise<void> {

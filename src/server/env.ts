@@ -5,6 +5,8 @@ const schema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32),
   /** Public origin, for auth cookies, invite links and Stripe redirects. */
   APP_URL: z.url(),
+  RESEND_API_KEY: z.string().optional(),
+  BILLING_EMAIL_FROM: z.email().optional(),
   CRON_SECRET: z.string().min(16).optional(),
   STRIPE_SECRET_KEY: z.string().regex(/^(sk|rk|rkcs)_test_/, "Only Stripe test keys are accepted").optional(),
   STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_").optional(),

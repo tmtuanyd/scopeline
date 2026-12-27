@@ -22,7 +22,7 @@ export function ownerDb(): Db {
   return globalStore.scopelineDb;
 }
 
-type WaitingFor = "checkout" | "webhook";
+type WaitingFor = "checkout" | "webhook" | "recovery";
 const NO_CONNECTION = "timeout exceeded when trying to connect"; // pg gives this error no code
 
 /**
@@ -32,7 +32,7 @@ const NO_CONNECTION = "timeout exceeded when trying to connect"; // pg gives thi
  */
 export async function whileStripeAnswers<T>(waitingFor: WaitingFor, work: (tx: Tx) => Promise<T>): Promise<T> {
   const pools = (globalStore.scopelineWaitingDbs ??= {});
-  const db = (pools[waitingFor] ??= drizzle(createPool(5), { schema }));
+  const db = (pools[waitingFor] ??= drizzle(waitingFor === "checkout" ? createPool(10, 50_000) : createPool(5), { schema }));
   try {
     return await db.transaction(work);
   } catch (error) {
@@ -41,11 +41,11 @@ export async function whileStripeAnswers<T>(waitingFor: WaitingFor, work: (tx: T
   }
 }
 
-function createPool(max = 10): Pool {
+function createPool(max = 10, connectionTimeoutMillis = 5_000): Pool {
   const pool = new Pool({
     connectionString: env().DATABASE_URL,
     max,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis,
     idleTimeoutMillis: 30_000,
     statement_timeout: 10_000,
     idle_in_transaction_session_timeout: 15_000,

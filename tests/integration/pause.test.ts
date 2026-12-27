@@ -9,7 +9,8 @@ import { pageQuery } from "@/domain/schemas";
 import { route, type Operation } from "@/server/api/operation";
 import { operations } from "@/server/api/operations";
 import { changePlan, getBilling, pausePlan, resumePlan } from "@/server/billing";
-import { applyRepairs } from "@/server/billing/repair";
+import { maintainBilling } from "@/server/billing/maintenance";
+import { previewRepairs, applyRepairs } from "@/server/billing/repair";
 import { applyStripeEvent, fetchSubscriptionFrom, findLiveFrom } from "@/server/billing/stripe";
 import { ownerDb, withActor } from "@/server/db/client";
 import * as t from "@/server/db/schema";
@@ -370,6 +371,49 @@ describe("clicks, tabs and messages in any order", () => {
     expect(sub.status).toBe("trialing");
   });
 
+  it("reminds the verified owner only once across overlapping cron runs", async () => {
+    await paying();
+    await pause();
+    await ownerDb().update(t.user).set({ emailVerified: true }).where(eq(t.user.id, a.owner.userId));
+    const mail = vi.fn(async () => {});
+    const run = () => maintainBilling(mail, a.owner.orgId);
+    await run();
+    expect(mail).not.toHaveBeenCalled();
+    await ownerDb().update(t.subscriptions).set({ pausedUntil: new Date(Date.now() + DAY * 1000) }).where(eq(t.subscriptions.orgId, a.owner.orgId));
+    await Promise.all([run(), run()]);
+    await run();
+    expect(mail).toHaveBeenCalledTimes(1);
+  });
+
+  it("flags an already invoiced return for review without charging again", async () => {
+    const sub = await paying(29);
+    await pause();
+    stripe.crashAtWrite(1, "after");
+    await expectCode(resume(), "unavailable");
+    stripe.recover();
+    stripe.runUntil(sub.period_end);
+    await maintainBilling(async () => {}, a.owner.orgId);
+    expect((await row())?.resumeReview).toContain(sub.id);
+    expect((await row())?.pendingPauseId).toBeNull();
+    expect(paidInvoices(sub)).toHaveLength(2);
+    expect((await previewRepairs(config)).problems.some((p) => p.orgId === a.owner.orgId)).toBe(true);
+    await ownerDb().update(t.subscriptions).set({ resumeReview: null }).where(eq(t.subscriptions.orgId, a.owner.orgId));
+  });
+
+  it("restores unused time when a return response is lost for two days", async () => {
+    const sub = await paying();
+    await pause();
+    stripe.crashAtWrite(1, "after");
+    await expectCode(resume(), "unavailable");
+    setNow(now() + 2 * DAY);
+    stripe.recover();
+    await webhook(sub.id);
+    expect((await maintainBilling(async () => {}, a.owner.orgId)).recovered).toBe(1);
+    expectNear(sub.period_end, now() + 20 * DAY);
+    expect((await row())?.pendingPauseId).toBeNull();
+    expect(paidInvoices(sub)).toHaveLength(1);
+  });
+
   it("blocks writes after a lost pause response and recovers both directions without a webhook", async () => {
     const sub = await paying();
     stripe.portalSettings = [];
@@ -414,8 +458,10 @@ describe("changing the plan around a pause", () => {
 
   it("gives the plan that was paid for when an old portal tab changes the price", async () => {
     const subscription = await paying();
+    await changePlan(a.owner, a.workspace, "agency");
     await pause();
-    subscription.price = "price_agency";
+    stripe.changeInPortal(subscription.id, "price_agency");
+    expect(paidInvoices(subscription)).toHaveLength(1);
     await webhook(subscription.id);
     await resume();
     expect((await row())?.plan).toBe("studio");
@@ -505,6 +551,17 @@ describe("the three questions of round 2", () => {
     expect(await row()).toMatchObject({ plan: "studio", stripeSubscriptionId: second.id, stripeCustomerId: second.customer });
   });
 
+  it("repairs an old Solo downgrade without a renewal or another charge", async () => {
+    const sub = await paying();
+    await ownerDb().update(t.subscriptions).set({ plan: "solo", stripeSubscriptionId: null, status: "canceled" }).where(eq(t.subscriptions.orgId, a.owner.orgId));
+    expect((await previewRepairs(config)).restored).toContain(a.owner.orgId);
+    expect((await row())?.plan).toBe("solo");
+    expect((await applyRepairs(config)).restored).toContain(a.owner.orgId);
+    expect(await row()).toMatchObject({ plan: "studio", stripeSubscriptionId: sub.id });
+    expect((await applyRepairs(config)).restored).toBeUndefined();
+    expect(stripe.writes).toEqual([]);
+  });
+
   it("1. sells nothing new to a customer who was already lost that way", async () => {
     await paying();
     await ownerDb().update(t.subscriptions).set({ plan: "solo", stripeSubscriptionId: null, stripeCustomerId: stripe.addCustomer("first@example.com") }).where(eq(t.subscriptions.orgId, a.owner.orgId));
@@ -535,8 +592,8 @@ describe("the three questions of round 2", () => {
     await Promise.all([getProjectOverview(a.member, a.store), listTasks(a.member, a.store), getTeam(a.member)]);
     expect(performance.now() - started).toBeLessThan(500);
     const results = await attempts;
-    expect(results.filter((r) => r.status === "fulfilled").length).toBeGreaterThanOrEqual(5);
-    for (const r of results) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "unavailable" });
+    expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+    expect(stripe.sessions.size).toBe(50);
   }, 65_000);
 });
 

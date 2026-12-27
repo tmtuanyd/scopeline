@@ -443,6 +443,9 @@ export const subscriptions = pgTable("subscriptions", {
   pausedUntil: instant("paused_until"),
   /** Committed separately before changing Stripe. Cleared after a fresh read under the checkout lock. */
   pendingPauseId: text("pending_pause_id"),
+  pendingResumeSeconds: integer("pending_resume_seconds"),
+  resumeReview: text("resume_review"),
+  reminderFor: instant("reminder_for"),
   /** Also remember customers whose subscription lost the webhook ranking. */
   billingCustomers: text("billing_customers").array().notNull().default([]),
   /** When Stripe charges next. After a pause this is later than the pause's end by the days that were already paid. */
