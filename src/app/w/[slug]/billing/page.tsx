@@ -18,13 +18,16 @@ export default async function BillingPage({ params, searchParams }: Props) {
   if (!can(actor.role, "billing:manage")) {
     return <p className="text-ink-2">Only an owner of this workspace can see billing.</p>;
   }
-  const { plan, usage, status, pausedUntil, nextChargeAt } = await getBilling(actor);
+  const { plan, usage, status, pausedUntil, nextChargeAt, requiresStripe } = await getBilling(actor);
   const isDemoBilling = billingFor(workspace).kind === "demo";
+  const unavailable = requiresStripe && isDemoBilling;
   return (
     <div className="max-w-4xl">
       <h1 className="text-2xl">Billing</h1>
       <p className="mt-3 rounded-lg bg-mark-soft px-3.5 py-2.5 text-mark-text">
-        {isDemoBilling
+        {unavailable
+          ? "Stripe is unavailable. Your existing billing schedule still applies. Plan changes are disabled until the connection is restored."
+          : isDemoBilling
           ? "Demo billing. Changing the plan is free and instant, no card is asked for and nobody is charged. The limits are real."
           : "Stripe test mode. Pay with the card 4242 4242 4242 4242, any future date and any code. No money moves."}
       </p>
@@ -34,7 +37,9 @@ export default async function BillingPage({ params, searchParams }: Props) {
         <Meter label="Active projects" used={usage.activeProjects} limit={plan.activeProjects} />
         <Meter label="Team seats, with open invites" used={usage.seats} limit={plan.seats} />
       </div>
-      {pausedUntil ? (
+      {unavailable ? (
+        <p role="alert" className="mt-4">{plan.name}{pausedUntil ? ` is paused until ${formatDay(pausedUntil)}` : " is your current plan"}.</p>
+      ) : pausedUntil ? (
         <PausedPlan slug={slug} planName={plan.name} until={pausedUntil} nextChargeAt={nextChargeAt} isDemo={isDemoBilling} />
       ) : (
         <>

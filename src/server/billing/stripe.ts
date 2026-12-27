@@ -26,7 +26,6 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
   // Retries are safe: the SDK sends the same idempotency key again.
   const stripe = stripeClient(config, { retries: 1 });
   const fetchSubscription: FetchSubscription = async (id) => snapshotOf(await stripe.subscriptions.retrieve(id));
-  const findLive = findLiveWith(stripe);
   return {
     kind: "stripe",
     async changePlan(account, plan) {
@@ -47,23 +46,15 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
       return orUnavailable("Your plan has not changed.", async () => {
         const known = account.subscriptionId ? await fetchSubscription(account.subscriptionId) : null;
         if (known && isLive(known.status)) return openPortal(known);
-        if (!account.customerId && plan === "solo") return { outcome: "applied" };
-        const customer = account.customerId ?? (await createCustomer(stripe, account));
-
-        // A newly created customer cannot have an older checkout. Existing customers still
-        // need the expiry and subscription checks in that order, including on a retry.
-        if (account.customerId) {
-          await closeOpenPages(stripe, customer);
-          for await (const subscription of stripe.subscriptions.list({ customer, limit: 100 })) {
-            if (isLive(subscription.status)) return openPortal({ customerId: customer, status: subscription.status, periodEnd: periodEndOf(subscription) });
-          }
-          const [elsewhere] = await findLive(account.orgId, account.billingCustomers);
-          if (elsewhere) return openPortal(elsewhere);
+        if (account.customerId || account.billingCustomers.length) {
+          const { subscription } = await findOnly(account, "expire");
+          if (subscription) return openPortal(subscription);
         }
         if (plan === "solo") return { outcome: "applied" };
 
+        const customer = account.customerId ?? (await createCustomer(stripe, account));
         const checkout = await stripe.checkout.sessions.create({
-          mode: "subscription",
+          mode: "subscription", metadata: { org_id: account.orgId },
           line_items: [{ price: config.prices[plan], quantity: 1 }],
           customer,
           subscription_data: { metadata: { org_id: account.orgId } },
@@ -84,7 +75,7 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
       const until = addMonths(new Date(), months);
       const id = await orUnavailable("Reload this page to see whether your plan was paused.", async () => {
         // In this order for the same reason as above: a page that is paid during the pause would charge.
-        const { subscription, customers } = await findOnly(account, true);
+        const { subscription, customers } = await findOnly(account, "expire");
         if (!subscription) throw nothingToPause();
         if (isPaused(subscription)) return subscription.id;
         await assertMayPause(stripe, subscription, customers);
@@ -101,16 +92,19 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
 
     async resume(tx, account) {
       const id = await orUnavailable("Reload this page to see whether your plan is back.", async () => {
-        const { subscription } = await findOnly(account);
+        const { subscription } = await findOnly(account, "keep");
         if (subscription && isPaused(subscription)) {
           await markPending(account.orgId, subscription.id, subscription.unusedSeconds);
           await stripe.subscriptions.update(subscription.id, {
             trial_end: secondsNow() + subscription.unusedSeconds, proration_behavior: "none", metadata: { [PAUSED_UNTIL]: "", [UNUSED_SECONDS]: "" },
           });
         }
-        return subscription?.id ?? null;
+        // A cancellation can reach Stripe before its webhook reaches us.
+        const currentId = subscription?.id ?? account.subscriptionId;
+        if (!currentId) throw nothingToPause();
+        return currentId;
       });
-      if (id) await syncSubscription(tx, config, fetchSubscription, account.orgId, id);
+      await syncSubscription(tx, config, fetchSubscription, account.orgId, id);
     },
   };
 
@@ -118,10 +112,14 @@ export function stripeBilling(config: StripeConfig): BillingProvider {
    * The live subscription, and every customer the workspace has had. Asks Stripe and not our own table: the list is
    * always up to date but knows one customer, and the search knows them all but can be a minute behind.
    */
-  async function findOnly(account: BillingAccount, close = false) {
+  async function findOnly(account: BillingAccount, checkouts: "expire" | "keep") {
     const known = account.customerId ? [...account.billingCustomers, account.customerId] : account.billingCustomers;
+    const seen = new Set(known);
+    if (checkouts === "expire") for (const customer of seen) await closeOpenPages(stripe, customer, account);
     const customers = await workspaceCustomers(stripe, account.orgId, known);
-    if (close) for (const customer of customers) await closeOpenPages(stripe, customer);
+    if (checkouts === "expire") for (const customer of customers) {
+      if (!seen.has(customer)) await closeOpenPages(stripe, customer, account);
+    }
     const live = await listLive(stripe, account.orgId, customers);
     if (live.length > 1) throw new AppError("conflict", "This workspace has two subscriptions. Contact us so we can resolve the duplicate payment.");
     return { subscription: live[0] ?? null, customers };
@@ -199,9 +197,12 @@ async function portalWithoutPlans(stripe: Stripe): Promise<string> {
   return created.id;
 }
 
-async function closeOpenPages(stripe: Stripe, customer: string): Promise<void> {
+async function closeOpenPages(stripe: Stripe, customer: string, account: BillingAccount): Promise<void> {
+  const legacyUrl = `${env().APP_URL}/w/${account.slug}/billing?checkout=done`;
   for await (const session of stripe.checkout.sessions.list({ customer, status: "open", limit: 100 })) {
-    await closePage(stripe, session.id);
+    if (session.mode !== "subscription") continue;
+    const orgId = session.metadata?.org_id;
+    if (orgId ? orgId === account.orgId : session.success_url === legacyUrl) await closePage(stripe, session.id);
   }
 }
 
@@ -368,7 +369,8 @@ export async function applyStripeEvent(event: Stripe.Event, config: Pick<StripeC
       log.error("workspace has two live subscriptions, run billing:repair", { orgId: org.id, subscriptionIds: candidates.map((s) => s.id) });
     }
     const [kept = changed] = candidates.toSorted(byWorthKeeping(config));
-    await saveSubscription(tx, config, kept);
+    // A late deletion for an old customer must not move the next checkout to that customer.
+    await saveSubscription(tx, config, !isLive(kept.status) && org.customer ? { ...kept, customerId: org.customer } : kept);
     const recovered = org.resume === null && org.pending === changed.id && await tryLockFor(tx, `checkout:${org.id}`);
     await tx.update(subscriptions).set({ billingCustomers: customers, ...(recovered && { pendingPauseId: null }) }).where(eq(subscriptions.orgId, org.id));
     return "applied";
@@ -395,7 +397,10 @@ export async function recoverPause(orgId: string): Promise<Date | null> {
     if (row?.pendingPauseId) {
       const fetch = fetchSubscriptionFrom(config);
       const id = row.stripeSubscriptionId ?? row.pendingPauseId;
-      if (row.pendingResumeSeconds && id === row.pendingPauseId) {
+      if (row.pendingResumeSeconds && id !== row.pendingPauseId) {
+        const reason = `${row.pendingPauseId} was replaced by ${id} during recovery. Check the original ${row.pendingResumeSeconds} unused seconds before adjusting either subscription.`;
+        await tx.update(subscriptions).set({ resumeReview: reason }).where(where);
+      } else if (row.pendingResumeSeconds) {
         const current = await fetch(id);
         // A lost return response can consume paid seconds while the workspace is locked.
         // Restore the remaining duration once, only while the same trial is still running.

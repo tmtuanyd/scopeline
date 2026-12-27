@@ -106,6 +106,20 @@ describe("repairing double subscriptions", () => {
     }
   });
 
+  it("finds overlap on the second page of invoice lines and refunds exactly once", async () => {
+    const [orgId = ""] = await workspaces(1);
+    const keep = subscribe(orgId, "price_studio", daysAgo(20), 1);
+    const other = subscribe(orgId, "price_studio", daysAgo(10), 1);
+    const invoice = [...stripe.invoices.values()].find((i) => i.subscription === other.id);
+    if (!invoice) throw new Error("Missing invoice");
+    invoice.lineEnds = [...Array(100).fill(keep.start_date), invoice.end];
+    expect((await previewRepairs(config)).settlements[0]?.refunds).toHaveLength(1);
+    await apply();
+    await apply();
+    expect(stripe.refunds).toHaveLength(1);
+    expect(stripe.kept(other.id)).toBe(0);
+  });
+
   it("refunds once when two runs overlap", async () => {
     const customers = await payingTwice(5);
     stripe.delayMs = 2;

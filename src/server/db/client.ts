@@ -32,7 +32,7 @@ const NO_CONNECTION = "timeout exceeded when trying to connect"; // pg gives thi
  */
 export async function whileStripeAnswers<T>(waitingFor: WaitingFor, work: (tx: Tx) => Promise<T>): Promise<T> {
   const pools = (globalStore.scopelineWaitingDbs ??= {});
-  const db = (pools[waitingFor] ??= drizzle(waitingFor === "checkout" ? createPool(10, 50_000) : createPool(5), { schema }));
+  const db = (pools[waitingFor] ??= drizzle(waitingFor === "checkout" ? createPool(10, 75_000) : createPool(5), { schema }));
   try {
     return await db.transaction(work);
   } catch (error) {

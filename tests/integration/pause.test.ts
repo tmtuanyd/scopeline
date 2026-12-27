@@ -400,6 +400,21 @@ describe("clicks, tabs and messages in any order", () => {
     await ownerDb().update(t.subscriptions).set({ resumeReview: null }).where(eq(t.subscriptions.orgId, a.owner.orgId));
   });
 
+  it("records the original entitlement if a new subscription replaces a pending return", async () => {
+    const first = await paying();
+    await pause();
+    stripe.crashAtWrite(1, "after");
+    await expectCode(resume(), "unavailable");
+    stripe.recover();
+    const second = await paying(1, "price_agency");
+    await maintainBilling(async () => {}, a.owner.orgId);
+    const result = await row();
+    expect(result?.stripeSubscriptionId).toBe(second.id);
+    expect(result?.resumeReview).toContain(first.id);
+    expect(result?.resumeReview).toContain("unused seconds");
+    await ownerDb().update(t.subscriptions).set({ resumeReview: null }).where(eq(t.subscriptions.orgId, a.owner.orgId));
+  });
+
   it("restores unused time when a return response is lost for two days", async () => {
     const sub = await paying();
     await pause();
@@ -473,10 +488,35 @@ describe("changing the plan around a pause", () => {
 
   it("closes a checkout page that is still open", async () => {
     const { customer } = await paying();
-    const page = { id: "cs_open", status: "open" as const, customer, price: "price_studio", metadata: { org_id: a.owner.orgId }, success_url: "", url: "https://checkout.stripe.test/cs_open" };
+    const page = { id: "cs_open", status: "open" as const, customer, price: "price_studio", sessionMetadata: { org_id: a.owner.orgId }, metadata: { org_id: a.owner.orgId }, success_url: "", url: "https://checkout.stripe.test/cs_open" };
     stripe.sessions.set(page.id, page);
+    const other = { ...page, id: "cs_foreign", sessionMetadata: { org_id: newId() }, url: "https://checkout.stripe.test/cs_foreign" };
+    stripe.sessions.set(other.id, other);
     await pause();
     expect(() => stripe.pay(page.url)).toThrow("expired");
+    expect(other.status).toBe("open");
+  });
+
+  it("resumes to Solo if cancellation beat the webhook", async () => {
+    const sub = await paying();
+    await pause();
+    sub.status = "canceled";
+    await resume();
+    expect(await row()).toMatchObject({ plan: "solo", pausedUntil: null, stripeSubscriptionId: null });
+  });
+
+  it("preserves cancellation when returning early and ends after exactly the unused time", async () => {
+    const sub = await paying(20);
+    await pause(3);
+    sub.cancel_at_period_end = true;
+    setNow(now() + 5 * DAY);
+    await resume();
+    expectNear(sub.period_end, now() + 10 * DAY);
+    stripe.runUntil(sub.period_end);
+    await webhook(sub.id);
+    expect(sub.status).toBe("canceled");
+    expect(paidInvoices(sub)).toHaveLength(1);
+    expect((await row())?.plan).toBe("solo");
   });
 
   it("opens the workspace on the free plan when it is cancelled during the pause", async () => {
@@ -569,6 +609,34 @@ describe("the three questions of round 2", () => {
     expect(stripe.sessions.size).toBe(0);
   });
 
+  it("keeps only one payable page across a delayed cancellation on an older customer", async () => {
+    const first = await paying(20);
+    first.status = "canceled";
+    await webhook(first.id);
+    const second = await paying();
+    second.status = "canceled";
+    await webhook(second.id);
+    const page = await changePlan(a.owner, a.workspace, "studio");
+    if (page.outcome !== "redirect") throw new Error("Missing checkout");
+    await webhook(first.id);
+    expect((await row())?.stripeCustomerId).toBe(second.customer);
+    // Also cover a customer pointer changed by an older deployment.
+    await ownerDb().update(t.subscriptions).set({ stripeCustomerId: first.customer }).where(eq(t.subscriptions.orgId, a.owner.orgId));
+    const next = await changePlan(a.owner, a.workspace, "agency");
+    if (next.outcome !== "redirect") throw new Error("Missing checkout");
+    expect(() => stripe.pay(page.url)).toThrow("expired");
+    stripe.pay(next.url);
+    expect(stripe.live(a.owner.orgId)).toHaveLength(1);
+  });
+
+  it("leaves different prices bought in the same second for manual review", async () => {
+    setNow(now());
+    await paying(2, "price_agency");
+    await paying(2);
+    expect((await applyRepairs(config)).settlements).toEqual([]);
+    expect(stripe.live(a.owner.orgId)).toHaveLength(2);
+  });
+
   it("2. asks a person when the cheaper plan was bought last", async () => {
     const add = (price: string, daysAgo: number) => stripe.addSubscription({ customer: stripe.addCustomer("x@example.com"), price, metadata: { org_id: a.owner.orgId }, startedAt: now() - daysAgo * DAY });
     add("price_agency", 5);
@@ -577,12 +645,18 @@ describe("the three questions of round 2", () => {
     expect(stripe.live(a.owner.orgId)).toHaveLength(2);
   });
 
-  it("3. opens the board at once while 50 workspaces wait for a slow Stripe", async () => {
+  it.each(["new", "existing"])("3. opens the board while 50 %s customers wait for Stripe", async (kind) => {
     const buyers = [a, ...(await Promise.all(Array.from({ length: 49 }, async () => {
       const [org] = await ownerDb().insert(t.organizations).values({ slug: `buys-${randomUUID()}`, name: "Buys" }).returning();
       await ownerDb().insert(t.subscriptions).values({ orgId: org?.id ?? "", provider: "demo" });
       return { owner: { ...a.owner, orgId: org?.id ?? "" }, workspace: { ...a.workspace, id: org?.id ?? "" } };
     })))];
+    if (kind === "existing") {
+      for (const { owner } of buyers) {
+        const sub = stripe.addSubscription({ customer: stripe.addCustomer("buyer@example.com"), price: "price_agency", metadata: { org_id: owner.orgId } });
+        await ownerDb().update(t.subscriptions).set({ provider: "stripe", plan: "agency", stripeCustomerId: sub.customer, stripeSubscriptionId: sub.id }).where(eq(t.subscriptions.orgId, owner.orgId));
+      }
+    }
     stripe.delayMs = 5000;
     const attempts = Promise.allSettled(buyers.map((b) => changePlan(b.owner, b.workspace, "studio")));
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -593,8 +667,9 @@ describe("the three questions of round 2", () => {
     expect(performance.now() - started).toBeLessThan(500);
     const results = await attempts;
     expect(results.filter((r) => r.status === "rejected")).toEqual([]);
-    expect(stripe.sessions.size).toBe(50);
-  }, 65_000);
+    expect(stripe.sessions.size).toBe(kind === "new" ? 50 : 0);
+    if (kind === "existing") expect(stripe.writes.filter((entry) => entry === "POST /v1/billing_portal/sessions")).toHaveLength(50);
+  }, 105_000);
 });
 
 describe("the demo", () => {

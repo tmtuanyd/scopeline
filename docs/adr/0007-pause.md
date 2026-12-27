@@ -27,6 +27,7 @@ Workspace services use `withActor()`. For a paused workspace that transaction is
 | Case | Choice | Why |
 | --- | --- | --- |
 | Pausing again and again | Once per paid month | Pausing every evening would otherwise cut the price by half |
+| Missing Stripe configuration | Disable changes for workspaces with Stripe history | A local demo pause would leave the charge in place |
 | Unpaid invoice | No pause while any Stripe customer of the workspace has an open, draft or uncollectible invoice, or a failed payment | A renewal is a draft for an hour in Stripe, and it is owed already |
 | Upgrade that is not billed yet | No pause until the next payment | Stripe would charge it at the moment of the pause |
 | The last hour before a renewal | Wait until it is through | The new invoice could appear between our look and our change |
@@ -44,7 +45,7 @@ Stripe's customer portal has two settings that get around all this: its own paus
 
 ## Not covered
 
-- Recovery restores the unused seconds if the return went through and the trial is still running. If Stripe has already rolled into another period, access reopens and the repair report records the original duration for manual reconciliation.
+- Recovery restores the unused seconds if the return went through and the trial is still running. If another subscription has taken over or Stripe has already rolled into another period, access reopens and the repair report records the original duration for manual reconciliation.
 - Someone who changes `trial_end` by hand in the Stripe dashboard changes the pause with it.
 - Stripe may email customers that a "trial" is ending. The text can be changed in the dashboard.
 - Reminder delivery requires a configured sender and a verified workspace owner. No email goes out by default.

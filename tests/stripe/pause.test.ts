@@ -105,6 +105,17 @@ it("lets a customer cancel during a pause without losing the paid days", async (
   expectNear((await read(subscription.id)).cancel_at ?? 0, endOf(subscription));
 });
 
+it("keeps the scheduled cancellation when the owner returns early", async () => {
+  const before = await subscribe();
+  await pausePlan(a.owner, a.workspace, 3);
+  await stripe.subscriptions.update(before.id, { cancel_at_period_end: true });
+  await resumePlan(a.owner, a.workspace);
+  const returned = await read(before.id);
+  expectNear(endOf(returned), endOf(before));
+  expectNear(returned.cancel_at ?? 0, endOf(returned));
+  expect(await charges(before.id)).toHaveLength(1);
+});
+
 it("repairs a double subscription without waking the paused one", async () => {
   const paused = await subscribe();
   await pausePlan(a.owner, a.workspace, 2);

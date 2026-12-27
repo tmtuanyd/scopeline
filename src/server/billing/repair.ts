@@ -71,7 +71,7 @@ async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions
   for (const [orgId, group] of doubled) {
     const [keep, ...surplus] = group.toSorted(byWorthKeeping(config));
     if (!exists.has(orgId)) problems.push({ orgId, reason: `The workspace is gone, but ${group.length} subscriptions still charge its customer. Decide by hand whether to end them all.` });
-    else if (keep && boughtCheaperLater(config, keep, surplus)) problems.push({ orgId, reason: "The customer bought the cheaper plan last, perhaps to pay less. Ask which one they want, then end and refund the other in Stripe." });
+    else if (keep && boughtCheaperLater(config, keep, surplus)) problems.push({ orgId, reason: "The customer may have bought the cheaper plan last, including purchases timestamped in the same second. Ask which one they want, then end and refund the other in Stripe." });
     else if (surplus.some((s) => s.status === "trialing")) problems.push({ orgId, reason: "The subscription to end still has paid days from a pause, which a refund by invoice would miss. Settle it by hand." });
     else if (keep && isPaidUp(keep.status)) decisions.push({ orgId, keep, surplus });
     else problems.push({ orgId, reason: "None of the subscriptions is paid up. Decide by hand which one to keep." });
@@ -106,7 +106,7 @@ async function restoreSingle(stripe: Stripe, config: StripeConfig, candidate: Su
 
 /** The same two purchases as an upgrade by accident, but in the order of someone who wants a smaller plan. */
 function boughtCheaperLater(config: StripeConfig, keep: SubscriptionSnapshot, surplus: SubscriptionSnapshot[]): boolean {
-  return surplus.some((s) => isPaidUp(s.status) && !s.isEnding && s.startedAt > keep.startedAt && planOf(config, s) !== planOf(config, keep));
+  return surplus.some((s) => isPaidUp(s.status) && !s.isEnding && s.startedAt >= keep.startedAt && planOf(config, s) !== planOf(config, keep));
 }
 
 const unfinishedRepairs = (): Promise<Repair[]> => ownerDb().select().from(subscriptionRepairs).where(isNull(subscriptionRepairs.finishedAt));
@@ -196,8 +196,17 @@ async function owed(stripe: Stripe, repair: Repair): Promise<Refund[]> {
 /** Judged by the lines: the period on the invoice itself is the one before the period it charges for. */
 async function* invoicesPaidTwice(stripe: Stripe, repair: Repair): AsyncGenerator<Stripe.Invoice & { id: string }> {
   for await (const invoice of stripe.invoices.list({ subscription: repair.subscriptionId, limit: 100 })) {
-    const overlaps = invoice.lines.data.some((line) => line.period.end * 1000 > repair.overlapFrom.getTime());
-    if (invoice.id && overlaps) yield { ...invoice, id: invoice.id };
+    if (!invoice.id) continue;
+    const overlaps = (line: Stripe.InvoiceLineItem) => line.period.end * 1000 > repair.overlapFrom.getTime();
+    if (invoice.lines.data.some(overlaps)) {
+      yield { ...invoice, id: invoice.id };
+    } else if (invoice.lines.has_more) {
+      for await (const line of stripe.invoices.listLineItems(invoice.id, { limit: 100 })) {
+        if (!overlaps(line)) continue;
+        yield { ...invoice, id: invoice.id };
+        break;
+      }
+    }
   }
 }
 

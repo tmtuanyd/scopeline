@@ -20,13 +20,23 @@ export function billingFor(workspace: Pick<Workspace, "isDemo">): BillingProvide
   return config ? stripeBilling(config) : demoBilling;
 }
 
-export type BillingOverview = { plan: Plan; usage: Usage; status: string; pausedUntil: Date | null; nextChargeAt: Date | null };
+const billingIdentity = {
+  provider: subscriptions.provider, customerId: subscriptions.stripeCustomerId,
+  subscriptionId: subscriptions.stripeSubscriptionId, billingCustomers: subscriptions.billingCustomers,
+};
+
+function requiresStripe(account: Pick<BillingAccount, "customerId" | "subscriptionId" | "billingCustomers"> & { provider: BillingProvider["kind"] }) {
+  return account.provider === "stripe" || !!account.subscriptionId || !!account.customerId || account.billingCustomers.length > 0;
+}
+
+export type BillingOverview = { requiresStripe: boolean; plan: Plan; usage: Usage; status: string; pausedUntil: Date | null; nextChargeAt: Date | null };
 
 export async function getBilling(actor: StaffActor): Promise<BillingOverview> {
   authorize(actor, "billing:manage");
   return withActor(actor, async (tx) => {
-    const [subscription] = await tx.select({ status: subscriptions.status, pausedUntil: subscriptions.pausedUntil, nextChargeAt: subscriptions.nextChargeAt }).from(subscriptions).where(eq(subscriptions.orgId, actor.orgId));
+    const [subscription] = await tx.select({ ...billingIdentity, status: subscriptions.status, pausedUntil: subscriptions.pausedUntil, nextChargeAt: subscriptions.nextChargeAt }).from(subscriptions).where(eq(subscriptions.orgId, actor.orgId));
     return {
+      requiresStripe: subscription ? requiresStripe(subscription) : false,
       plan: await currentPlan(tx, actor.orgId), usage: await currentUsage(tx, actor.orgId), status: subscription?.status ?? "active",
       pausedUntil: ifAhead(subscription?.pausedUntil), nextChargeAt: ifAhead(subscription?.nextChargeAt),
     };
@@ -71,11 +81,15 @@ function holdingCheckout<T>(actor: StaffActor, workspace: Workspace, work: (tx: 
     }
     const ofWorkspace = eq(subscriptions.orgId, actor.orgId);
     const [account] = await tx
-      .select({ email: user.email, customerId: subscriptions.stripeCustomerId, billingCustomers: subscriptions.billingCustomers, subscriptionId: subscriptions.stripeSubscriptionId, pausedUntil: subscriptions.pausedUntil })
+      .select({ ...billingIdentity, email: user.email, pendingResume: subscriptions.pendingResumeSeconds, pausedUntil: subscriptions.pausedUntil })
       .from(subscriptions)
       .innerJoin(user, eq(user.id, actor.userId))
       .where(ofWorkspace);
     if (!account) throw new AppError("not_found", "This workspace has no billing record.");
+    if (account.pendingResume) throw new AppError("unavailable", "Your previous return is still being verified. Reload billing before trying again.");
+    if (requiresStripe(account) && (workspace.isDemo || !stripeConfig())) {
+      throw new AppError("unavailable", "Stripe billing is unavailable. Your plan has not changed.");
+    }
     const saveCustomer = async (stripeCustomerId: string) => {
       await tx.update(subscriptions).set({ stripeCustomerId }).where(ofWorkspace);
     };

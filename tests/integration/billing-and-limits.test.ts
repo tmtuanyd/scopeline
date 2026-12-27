@@ -1,9 +1,10 @@
 import { eq, sql } from "drizzle-orm";
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as settings from "@/server/env";
 import { ownerDb } from "@/server/db/client";
 import * as t from "@/server/db/schema";
-import { changePlan, getBilling } from "@/server/billing";
+import { changePlan, getBilling, pausePlan, resumePlan } from "@/server/billing";
 import { applyStripeEvent, verifyWebhook, type SubscriptionSnapshot } from "@/server/billing/stripe";
 import { createProject, setProjectArchived } from "@/server/services/projects";
 import { acceptInvite, createInvite, getTeam } from "@/server/services/team";
@@ -16,6 +17,17 @@ beforeEach(async () => {
 
 const newProject = (name: string) => createProject(a.owner, { name, summary: "", dueOn: null, client: { name: `${name} client` } });
 const settled = async (work: Promise<unknown>[]) => (await Promise.allSettled(work)).filter((r) => r.status === "fulfilled").length;
+
+it("never substitutes demo billing for an existing Stripe account without configuration", async ({ onTestFinished }) => {
+  const config = vi.spyOn(settings, "stripeConfig").mockReturnValue(null);
+  onTestFinished(() => { config.mockRestore(); });
+  const workspace = { ...a.workspace, isDemo: false };
+  await ownerDb().update(t.subscriptions).set({ provider: "stripe", plan: "studio", stripeSubscriptionId: "sub_" + newId() }).where(eq(t.subscriptions.orgId, a.owner.orgId));
+  await expectCode(pausePlan(a.owner, workspace, 1), "unavailable");
+  await expectCode(resumePlan(a.owner, workspace), "unavailable");
+  await expectCode(changePlan(a.owner, workspace, "agency"), "unavailable");
+  expect(await getBilling(a.owner)).toMatchObject({ requiresStripe: true, plan: { id: "studio" } });
+});
 
 describe("plan limits", () => {
   it("stop a fourth project on Solo until the plan changes", async () => {

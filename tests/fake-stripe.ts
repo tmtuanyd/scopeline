@@ -10,9 +10,9 @@ import type { AddressInfo } from "node:net";
 const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
 
-type Session = { id: string; status: "open" | "complete" | "expired"; customer: string | null; price: string; metadata: Record<string, string>; success_url: string; url: string };
+type Session = { sessionMetadata?: Record<string, string>; id: string; status: "open" | "complete" | "expired"; customer: string | null; price: string; metadata: Record<string, string>; success_url: string; url: string };
 type Subscription = { id: string; customer: string; status: string; price: string; metadata: Record<string, string>; start_date: number; cancel_at_period_end: boolean; period_end: number };
-type Invoice = { id: string; subscription: string; status: string; amount: number; start: number; end: number; intent: string };
+type Invoice = { lineEnds?: number[]; id: string; subscription: string; status: string; amount: number; start: number; end: number; intent: string };
 type Payment = { id: string; amount: number; refunded: number; disputed: boolean };
 type PortalSettings = { id: string; is_default: boolean; metadata: Record<string, string>; canPause: boolean; canChangePlan: boolean; onTrial: string };
 type Refund = { id: string; payment_intent: string; amount: number; key: string };
@@ -244,6 +244,7 @@ export class FakeStripe {
         const sessionId = this.id("cs");
         const session: Session = {
           id: sessionId, status: "open", customer: params.get("customer"), price: params.get("line_items[0][price]") ?? "",
+          sessionMetadata: { org_id: params.get("metadata[org_id]") ?? "" },
           metadata: { org_id: params.get("subscription_data[metadata][org_id]") ?? "" }, success_url: params.get("success_url") ?? "", url: `https://checkout.stripe.test/${sessionId}`,
         };
         this.sessions.set(sessionId, session);
@@ -290,6 +291,10 @@ export class FakeStripe {
         if (subscription.status === "canceled") throw new StripeError(404, "resource_missing");
         subscription.status = "canceled";
         return this.subscriptionJson(subscription);
+      }
+      case "GET invoices/:id/lines": {
+        const ends = this.invoices.get(id)?.lineEnds ?? [];
+        return this.list(ends.map((end, i) => ({ id: `il_${String(ends.length - i).padStart(5, "0")}`, period: { end } })), params, (line) => line);
       }
       case "GET invoices":
         return this.list([...this.invoices.values()].filter((i) => matches(i.subscription, params.get("subscription")) && matches(this.subscription(i.subscription).customer, params.get("customer")) && matches(i.status, params.get("status"))), params, this.invoiceJson);
@@ -339,7 +344,7 @@ export class FakeStripe {
     return { object: "list", has_more: newest.length > from + limit, data: newest.slice(from, from + limit).map(toJson) };
   }
 
-  private sessionJson = (s: Session) => ({ object: "checkout.session", id: s.id, mode: "subscription", status: s.status, customer: s.customer, success_url: s.success_url, url: s.status === "open" ? s.url : null });
+  private sessionJson = (s: Session) => ({ object: "checkout.session", id: s.id, metadata: s.sessionMetadata ?? {}, mode: "subscription", status: s.status, customer: s.customer, success_url: s.success_url, url: s.status === "open" ? s.url : null });
 
   private portalSettingsJson = (s: PortalSettings) => ({
     object: "billing_portal.configuration", id: s.id, is_default: s.is_default, metadata: s.metadata,
@@ -354,7 +359,7 @@ export class FakeStripe {
   private invoiceJson = (i: Invoice) => ({
     object: "invoice", id: i.id, status: i.status, amount_paid: i.status === "paid" ? i.amount : 0, amount_remaining: i.status === "paid" ? 0 : i.amount,
     // Stripe's own period fields on a subscription invoice look back one period. Only the lines say what was paid for.
-    period_start: i.start, period_end: i.start, lines: { object: "list", has_more: false, data: [{ id: `il_${i.id}`, period: { start: i.start, end: i.end } }] },
+    period_start: i.start, period_end: i.start, lines: { object: "list", has_more: (i.lineEnds?.length ?? 1) > 1, data: [{ id: `il_${i.id}`, period: { start: i.start, end: i.lineEnds?.[0] ?? i.end } }] },
   });
 }
 

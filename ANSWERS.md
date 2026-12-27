@@ -6,7 +6,7 @@ I went back to the Round 1 code and tried all three. I could reproduce each one.
 
 **1. What happens when A ends and B is still running?**
 
-He gets Solo for free in the app and keeps paying for B every month. The webhook saw that A had ended and put him on Solo without checking for another subscription. By then the repair script couldn't help either. It only looks for workspaces with two or more live subscriptions, and he was down to one.
+He gets Solo for free in the app and keeps paying for B every month. The webhook saw that A had ended and put him on Solo without checking for another subscription. By then the repair script couldn't help either. It only looked for workspaces with two or more live subscriptions, and he was down to one.
 
 I changed the webhook in `src/server/billing/stripe.ts` to remember both Stripe customers and check their subscriptions when A ends. That matters when Stripe hasn't indexed B yet. For customers already on Solo, `src/server/billing/repair.ts` can now reconnect B without waiting for the next payment. I tested that with fake Stripe. I haven't run the repair on customer data.
 
@@ -16,13 +16,13 @@ The ranking in `byWorthKeeping` in `src/server/billing/stripe.ts` kept Agency, r
 
 I'd assumed keeping the more expensive plan was the safest choice because he wouldn't lose any features. I missed the obvious reason for buying Studio second. He might have been trying to cut his bill.
 
-The repair script in `src/server/billing/repair.ts` now leaves both subscriptions alone in that case and flags the workspace so we can ask him which one he wants.
+The repair script in `src/server/billing/repair.ts` now leaves both subscriptions alone in that case and flags the workspace so we can ask him which one he wants. If Stripe timestamps both purchases in the same second, I can't tell which came first, so I ask then too.
 
 **3. Can someone still open their board while 50 people are buying plans?**
 
 In Round 1 they waited five seconds and got an error. My original test had one person clicking over and over in the same workspace. I only saw the problem once I tried it across different workspaces. Each checkout held a database connection while it waited for Stripe, and we had ten connections for the whole app.
 
-I moved checkout in `src/server/billing/index.ts` to a separate pool in `src/server/db/client.ts`. With 50 workspaces and a five-second delay per Stripe request, the queries for the board took under half a second in the integration test. All 50 first-time buyers got checkout pages. The last ones waited about 50 seconds. That test measures getting a checkout page, not completing a payment.
+I moved checkout in `src/server/billing/index.ts` to a separate pool in `src/server/db/client.ts`. With 50 workspaces and a five-second delay per Stripe request, the queries for the board took under half a second in the integration test. All 50 first-time buyers got checkout pages. The last ones waited about 50 seconds. I repeated the test with 50 existing subscribers. All 50 got a portal session, and the board queries stayed under half a second. These tests stop at the redirect, before anyone pays.
 
 ## How pausing works
 
@@ -42,7 +42,7 @@ Claude Code wrote most of the code. The Round 1 tests passed even with all three
 
 One thing I caught in the Stripe sandbox was a second pause button in the customer portal. It was enabled, so customers could skip the rules I'd just added. The app now turns it off. I also had to change the repair script because Stripe calls a paused subscription `trialing` and the script expected `active`.
 
-I asked Codex to review the changes. It found three cases I've since fixed. We could miss an unpaid invoice on an older Stripe customer record, a repair could overwrite a pause, and cancelling the wrong subscription during repair could cost someone days they'd already paid for.
+I used Codex for a second review and for the follow-up fixes and tests. We could miss an unpaid invoice on an older Stripe customer record, a repair could overwrite a pause, and cancelling the wrong subscription during repair could cost someone days they'd already paid for.
 
 ## What I verified
 
@@ -52,10 +52,12 @@ I couldn't advance Stripe's clock with my key, so I shortened the remaining paid
 
 I also checked that an unpaid invoice blocked a pause, cancelling preserved the remaining days, and repair kept the paused subscription and refunded the duplicate in the case I tested. I reran the first scenario above and the full Round 1 suite, including the 20-customer repair where I killed the script twice.
 
-I used the fake Stripe for the latest fixes, including recovery without a webhook, as well as the 50-buyer test, crashes during pause and return, late or repeated webhooks, and most of the cases from the Codex review. I also haven't verified on Stripe what happens if someone changes plans in a portal tab they opened before pausing. I expect the trial to continue without an immediate charge.
+On a later sandbox run, five tests passed before I hit the key's 1,000-request limit. The 20-customer repair had no unfinished rows, but I couldn't finish checking the refunds on Stripe. The pause suite didn't get past setup.
+
+I tested the latest changes with fake Stripe, including a late cancellation arriving between two checkouts, returning early after scheduling cancellation, and recovering after a crash. I also haven't verified on Stripe what happens if someone changes plans in a portal tab they opened before pausing. I expect the trial to continue without an immediate charge.
 
 ## What's still open
 
-If the server dies during a pause or return, the next workspace request checks Stripe. Until we can confirm the result, you can read but can't save changes. I simulated a two-day outage after Stripe accepted a return. The app gave those two days back on recovery. If a new invoice has already been issued, the repair report flags the account for a person to check before making any adjustment.
+If the server dies during a pause or return, the next workspace request checks Stripe. Until we can confirm the result, you can read but can't save changes. I simulated a two-day outage after Stripe accepted a return. The app gave those two days back on recovery. If a different subscription has taken over or a new invoice has already been issued, the repair report flags the account for a person to check before making any adjustment.
 
-I tested the reminder with a fake mailer. It needs a configured sender and a verified owner email. I also added Stripe tests for a full month on a test clock and a paid renewal. I haven't run those against Stripe.
+I tested the reminder with a fake mailer. It needs a configured sender and a verified owner email. The current signup flow doesn't verify email addresses. I also added Stripe tests for a full month on a test clock and a paid renewal. I haven't run those against Stripe.
