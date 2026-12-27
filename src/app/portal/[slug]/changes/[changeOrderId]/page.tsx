@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AuditTrail } from "@/components/audit-trail";
 import { formatDay } from "@/domain/dates";
 import { formatMoney } from "@/domain/money";
+import { ReadOnlyWhenPaused } from "@/features/billing/pause-notice";
 import { Decision } from "@/features/portal/decision";
 import { PORTAL_STATUS } from "@/features/portal/labels";
 import { idParam, orNotFound } from "@/server/page";
@@ -63,7 +64,9 @@ export default async function PortalChangeOrderPage({ params }: Props) {
       </article>
 
       {current.status === "sent" ? (
-        <Decision slug={slug} versionId={current.id} total={money(current.totalMinor)} signer={actor.userName} />
+        <ReadOnlyWhenPaused workspace={workspace}>
+          <Decision slug={slug} versionId={current.id} total={money(current.totalMinor)} signer={actor.userName} />
+        </ReadOnlyWhenPaused>
       ) : (
         <p className="mt-10 border-l-4 border-ink pl-5">
           <span className="font-semibold">{PORTAL_STATUS[current.status]}</span>

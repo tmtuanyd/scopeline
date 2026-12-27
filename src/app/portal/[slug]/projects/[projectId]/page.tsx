@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { formatDay } from "@/domain/dates";
 import { formatMoney } from "@/domain/money";
+import { ReadOnlyWhenPaused } from "@/features/billing/pause-notice";
 import { RequestForm } from "@/features/portal/request-form";
 import { PORTAL_STATUS } from "@/features/portal/labels";
 import { idParam, orNotFound } from "@/server/page";
@@ -70,7 +71,7 @@ export default async function PortalProjectPage({ params }: Props) {
 
       <section className="mt-12">
         <h2 className="text-xl">Ask for something</h2>
-        {project.archivedAt ? <p className="mt-2 text-ink-2">This project is closed.</p> : <RequestForm slug={slug} projectId={project.id} agencyName={workspace.name} />}
+        {project.archivedAt ? <p className="mt-2 text-ink-2">This project is closed.</p> : <ReadOnlyWhenPaused workspace={workspace}><RequestForm slug={slug} projectId={project.id} agencyName={workspace.name} /></ReadOnlyWhenPaused>}
         {requests.length > 0 && (
           <ul className="mt-8">
             {requests.map((request) => (

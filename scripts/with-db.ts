@@ -68,6 +68,8 @@ try {
     env: {
       ...process.env,
       DATABASE_URL: databaseUrl,
+      // The local test database persists across runs and each suite provisions fresh tenants.
+      ...(isTest && { DEMO_MAX_WORKSPACES: process.env.DEMO_MAX_WORKSPACES ?? "10000" }),
       APP_URL: process.env.APP_URL ?? "http://localhost:4104",
       BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "local-development-only-secret-0123456789",
       // Every local visit comes from the same address, so the public limit would lock the developer out.

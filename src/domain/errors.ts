@@ -6,6 +6,8 @@ export const ERROR_STATUS = {
   not_found: 404,
   conflict: 409,
   plan_limit: 402,
+  /** The workspace has paused its plan and can only be read. */
+  paused: 423,
   rate_limited: 429,
   unavailable: 503,
   internal: 500,

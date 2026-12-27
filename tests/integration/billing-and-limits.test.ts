@@ -60,7 +60,7 @@ describe("Stripe webhooks", () => {
   const subscriptionId = () => `sub_${newId()}`;
   const eventFor = (id: string) =>
     ({ id: `evt_${newId()}`, object: "event", type: "customer.subscription.updated", data: { object: { id, object: "subscription", metadata: { org_id: a.owner.orgId } } } }) as unknown as Stripe.Event;
-  const snapshot = (id: string, over: Partial<SubscriptionSnapshot> = {}): SubscriptionSnapshot => ({ id, customerId: `cus_${id}`, orgId: a.owner.orgId, status: "active", priceId: "price_studio", startedAt: 0, isEnding: false, ...over });
+  const snapshot = (id: string, over: Partial<SubscriptionSnapshot> = {}): SubscriptionSnapshot => ({ id, customerId: `cus_${id}`, orgId: a.owner.orgId, status: "active", priceId: "price_studio", startedAt: 0, isEnding: false, periodEnd: 0, pausedUntil: null, unusedSeconds: 0, ...over });
   const plan = async () => (await getBilling(a.owner)).plan.id;
 
   it("are refused without a valid, recent signature", () => {

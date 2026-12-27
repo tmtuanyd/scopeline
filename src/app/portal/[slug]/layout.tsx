@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { PauseNotice } from "@/features/billing/pause-notice";
 import { AccountMenu } from "@/features/shell/account-menu";
 import { DemoBanner } from "@/features/shell/demo-banner";
 import { requireClientPage } from "@/server/session";
@@ -9,10 +10,12 @@ type Props = { params: Promise<{ slug: string }>; children: ReactNode };
 /** The agency's letterhead, not the tool's: clients deal with their agency. */
 export default async function PortalLayout({ params, children }: Props) {
   const { slug } = await params;
-  const { actor, workspace } = await requireClientPage(slug);
+  const context = await requireClientPage(slug);
+  const { actor, workspace } = context;
   return (
     <div className="flex min-h-dvh flex-col bg-surface text-lg">
       <DemoBanner role="client" workspace={workspace} />
+      <PauseNotice context={context} />
       <header className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4 px-5 pt-8 sm:px-8">
         <Link href={`/portal/${slug}`} className="text-xl font-semibold">
           {workspace.name}

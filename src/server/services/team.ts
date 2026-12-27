@@ -6,7 +6,7 @@ import { can, type Role } from "@/domain/permissions";
 import type * as s from "@/domain/schemas";
 import type { StaffActor } from "@/server/actor";
 import { authorize } from "@/server/authorize";
-import { ownerDb, withActor } from "@/server/db/client";
+import { ownerDb, refuseWhilePaused, withActor } from "@/server/db/client";
 import { clients, costRates, invites, memberships, organizations, user } from "@/server/db/schema";
 import { hashToken, newToken } from "@/server/tokens";
 import { reservePlanRoom } from "./plan-limits";
@@ -129,6 +129,7 @@ export async function acceptInvite(person: { id: string; email: string }, token:
       .where(and(eq(invites.tokenHash, hashToken(token)), isNull(invites.acceptedAt), gt(invites.expiresAt, sql`now()`)))
       .returning();
     if (!invite) throw new AppError("not_found", "This invite has expired or was already used. Ask for a new one.");
+    await refuseWhilePaused(tx, invite.orgId); // undoes the claim, so the link still works afterwards
     if (invite.email !== person.email.toLowerCase()) throw new AppError("forbidden", `This invite is for ${invite.email}. Sign in with that address.`);
     const [added] = await tx
       .insert(memberships)

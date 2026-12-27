@@ -68,7 +68,7 @@ Verified by `tests/integration/change-orders.test.ts`. **Done.**
 Goal: the plan follows Stripe whatever the delivery order.
 - Unsigned and old requests are refused; repeats have no effect; failures are processed again.
 
-Verified offline with signed events and a stand-in for Stripe's API. **Done, except a run against a real Stripe test account.**
+Verified offline with signed events and a stand-in for Stripe's API. **Done.** Since the pause was added, also checked with webhooks that Stripe itself delivered.
 
 ### BE-5 One subscription per workspace
 Goal: nobody pays twice, and those who do get their money back once.
@@ -76,6 +76,15 @@ Goal: nobody pays twice, and those who do get their money back once.
 - The repair settles 20 customers, touches nobody else, and ends the same after a crash at any write, a killed process, or two runs at once, also when Stripe has forgotten the idempotency keys.
 
 Verified by `tests/integration/double-subscription.test.ts` and `tests/integration/repair-subscriptions.test.ts` against the stand-in in `tests/fake-stripe.ts`, and by `tests/stripe/real-stripe.test.ts` in a real sandbox. **Done.**
+
+### BE-7 Pausing a plan
+Goal: a customer can stop paying for 1 to 3 months and lose nothing.
+- Nothing is charged, and the unused paid days follow the pause to the second.
+- Postgres refuses every write to every tenant table, through the screens and the API, for staff and clients.
+- Unpaid, unbilled, ending and double subscriptions cannot be paused.
+- Clicks, tabs, crashes and repeated or late events end in one state, and the repair leaves a pause alone.
+
+The integration suite uses fake Stripe. Browser and sandbox coverage live in `tests/e2e/pause.spec.ts` and `tests/stripe/pause.test.ts`. See [decision 7](adr/0007-pause.md) for limits and [the test notes](../ANSWERS.md) for what ran against Stripe.
 
 ### BE-4 REST API
 Goal: scripts get the same rules as the screens.

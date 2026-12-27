@@ -10,7 +10,7 @@ import { RequestCard } from "@/features/changes/request-card";
 import { loadOverview } from "@/server/page";
 import { listChangeOrders } from "@/server/services/change-orders";
 import { listRequests } from "@/server/services/requests";
-import { requireStaffPage } from "@/server/session";
+import { mayChange, requireStaffPage } from "@/server/session";
 
 export const metadata: Metadata = { title: "Changes" };
 
@@ -18,7 +18,8 @@ type Props = { params: Promise<{ slug: string; projectId: string }> };
 
 export default async function ChangesPage({ params }: Props) {
   const { slug, projectId } = await params;
-  const { actor, workspace } = await requireStaffPage(slug);
+  const context = await requireStaffPage(slug);
+  const { actor, workspace } = context;
   const { project, items } = await loadOverview(slug, projectId);
   const base = `/w/${slug}/projects/${projectId}`;
   if (!project.scopeAgreedAt) redirect(base);
@@ -26,13 +27,13 @@ export default async function ChangesPage({ params }: Props) {
   const orders = await listChangeOrders(actor, projectId);
   const open = requests.filter((request) => request.status === "open");
   const resolved = requests.filter((request) => request.status !== "open");
-  const isActive = project.archivedAt === null;
+  const canDraft = project.archivedAt === null && mayChange(context, "change_order:draft");
   return (
     <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
       <section aria-labelledby="orders" className="lg:order-1">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 id="orders" className="text-xl">Change orders</h2>
-          {isActive && <NewChangeOrder slug={slug} projectId={projectId} />}
+          {canDraft && <NewChangeOrder slug={slug} projectId={projectId} />}
         </div>
         {orders.length === 0 ? (
           <p className="rounded-xl bg-surface px-5 py-10 text-center text-ink-2 ring-1 ring-line">No change orders. When a request goes past the agreed scope, price it here and send it to your client.</p>
@@ -62,7 +63,7 @@ export default async function ChangesPage({ params }: Props) {
         <ul className="grid gap-3">
           {open.map((request) => (
             <li key={request.id}>
-              <RequestCard slug={slug} request={request} items={items} canResolve={isActive} />
+              <RequestCard slug={slug} request={request} items={items} canResolve={canDraft} />
             </li>
           ))}
         </ul>

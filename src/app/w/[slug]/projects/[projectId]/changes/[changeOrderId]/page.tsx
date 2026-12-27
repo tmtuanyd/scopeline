@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AuditTrail } from "@/components/audit-trail";
 import { can } from "@/domain/permissions";
+import { ReadOnlyWhenPaused } from "@/features/billing/pause-notice";
 import { DraftEditor } from "@/features/changes/draft-editor";
 import { Terms } from "@/features/changes/terms";
 import { VersionActions } from "@/features/changes/version-actions";
@@ -29,6 +30,7 @@ export default async function ChangeOrderPage({ params }: Props) {
         <Link href={`/w/${slug}/projects/${projectId}/changes`} className="justify-self-start text-sm text-ink-2 underline decoration-line-strong underline-offset-4 hover:text-ink">
           All changes
         </Link>
+        <ReadOnlyWhenPaused workspace={workspace}>
         {current.status === "draft" ? (
           <DraftEditor
             key={current.id}
@@ -47,6 +49,7 @@ export default async function ChangeOrderPage({ params }: Props) {
             <VersionActions slug={slug} changeOrderId={order.id} versionId={current.id} status={current.status} canSend={canSend} clientName={project.clientName} />
           </>
         )}
+        </ReadOnlyWhenPaused>
         {versions.length > 1 && (
           <section className="grid gap-3">
             <h2 className="text-lg">Earlier versions</h2>

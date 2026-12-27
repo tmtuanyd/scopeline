@@ -11,9 +11,10 @@ const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
 
 type Session = { id: string; status: "open" | "complete" | "expired"; customer: string | null; price: string; metadata: Record<string, string>; success_url: string; url: string };
-type Subscription = { id: string; customer: string; status: string; price: string; metadata: Record<string, string>; start_date: number; cancel_at_period_end: boolean };
+type Subscription = { id: string; customer: string; status: string; price: string; metadata: Record<string, string>; start_date: number; cancel_at_period_end: boolean; period_end: number };
 type Invoice = { id: string; subscription: string; status: string; amount: number; start: number; end: number; intent: string };
 type Payment = { id: string; amount: number; refunded: number; disputed: boolean };
+type PortalSettings = { id: string; is_default: boolean; metadata: Record<string, string>; canPause: boolean; canChangePlan: boolean; onTrial: string };
 type Refund = { id: string; payment_intent: string; amount: number; key: string };
 
 class StripeError extends Error {
@@ -30,8 +31,15 @@ export class FakeStripe {
   invoices = new Map<string, Invoice>();
   payments = new Map<string, Payment>();
   refunds: Refund[] = [];
+  portalSettings: PortalSettings[] = [];
+  /** Amounts Stripe will add to the next invoice, by customer. */
+  pendingItems = new Map<string, number>();
   /** Writes that reached Stripe, in order, without replays of an idempotency key. */
   writes: string[] = [];
+  /** The settings the last portal was opened with. Null means the default ones. */
+  lastPortal: string | null = null;
+  /** Too new for the search index, which on Stripe can be a minute behind. */
+  notIndexed = new Set<string>();
   /** Slows every answer, which widens the window for races. */
   delayMs = 0;
   onWrite: ((count: number) => void) | null = null;
@@ -57,10 +65,12 @@ export class FakeStripe {
 
   /** A new, empty account. */
   reset(): void {
-    for (const map of [this.customers, this.sessions, this.subscriptions, this.invoices, this.payments, this.keys]) map.clear();
+    for (const map of [this.customers, this.sessions, this.subscriptions, this.invoices, this.payments, this.keys, this.pendingItems]) map.clear();
+    this.portalSettings = [{ id: this.id("bpc"), is_default: true, metadata: {}, canPause: true, canChangePlan: true, onTrial: "end_trial" }];
     this.refunds = [];
     this.writes = [];
     this.onWrite = null;
+    this.notIndexed.clear();
     this.onRequest = null;
     this.delayMs = 0;
     this.recover();
@@ -86,7 +96,7 @@ export class FakeStripe {
   /** A subscription that has been running for `months`, with one paid invoice for each started month. */
   addSubscription(input: Pick<Subscription, "customer" | "price" | "metadata"> & { startedAt?: number; months?: number }): Subscription {
     const { startedAt = now(), months = 1, ...rest } = input;
-    const subscription: Subscription = { id: this.id("sub"), status: "active", start_date: startedAt, cancel_at_period_end: false, ...rest };
+    const subscription: Subscription = { id: this.id("sub"), status: "active", start_date: startedAt, cancel_at_period_end: false, period_end: startedAt + months * 30 * DAY, ...rest };
     this.subscriptions.set(subscription.id, subscription);
     for (let month = 0; month < months; month++) this.addInvoice(subscription, startedAt + month * 30 * DAY);
     return subscription;
@@ -99,6 +109,21 @@ export class FakeStripe {
     const invoice: Invoice = { id: this.id("in"), subscription: subscription.id, status, amount, start, end: start + 30 * DAY, intent };
     this.invoices.set(invoice.id, invoice);
     return invoice;
+  }
+
+  /** Stripe's clock reaches `time`: whatever is due by then is charged, once for each period. */
+  runUntil(time: number): void {
+    for (const subscription of this.subscriptions.values()) {
+      while (subscription.status !== "canceled" && subscription.period_end <= time) {
+        if (subscription.cancel_at_period_end) {
+          subscription.status = "canceled";
+          break;
+        }
+        this.addInvoice(subscription, subscription.period_end);
+        subscription.status = "active";
+        subscription.period_end += 30 * DAY;
+      }
+    }
   }
 
   live(orgId: string): Subscription[] {
@@ -175,11 +200,32 @@ export class FakeStripe {
   }
 
   private route(method: string, path: string, params: URLSearchParams, key: string): unknown {
-    const [resource = "", id = "", action = ""] = path.replace("checkout/sessions", "sessions").replace("billing_portal/sessions", "portal").split("/");
+    const [resource = "", id = "", action = ""] = path.replace("checkout/sessions", "sessions").replace("billing_portal/sessions", "portal").replace("billing_portal/configurations", "settings").split("/");
     switch (`${method} ${resource}${id && "/:id"}${action && `/${action}`}`) {
       case "POST customers":
         return { object: "customer", id: this.addCustomer(params.get("email") ?? "") };
+      case "GET settings": {
+        const found = this.portalSettings.filter((s) => params.get("is_default") !== "true" || s.is_default);
+        return this.list(found, params, this.portalSettingsJson);
+      }
+      case "POST settings": {
+        const settings = { id: this.id("bpc"), is_default: false, metadata: { purpose: params.get("metadata[purpose]") ?? "" }, canPause: false, canChangePlan: false, onTrial: "end_trial" };
+        this.portalSettings.push(settings);
+        return this.portalSettingsJson(settings);
+      }
+      case "POST settings/:id": {
+        const settings = this.portalSettings.find((s) => s.id === id);
+        if (!settings) throw new StripeError(404, "resource_missing");
+        if (params.get("features[subscription_pause][enabled]") === "false") settings.canPause = false;
+        settings.onTrial = params.get("features[subscription_update][trial_update_behavior]") ?? settings.onTrial;
+        return this.portalSettingsJson(settings);
+      }
+      case "GET invoiceitems": {
+        const amount = this.pendingItems.get(params.get("customer") ?? "");
+        return { object: "list", has_more: false, data: amount ? [{ object: "invoiceitem", id: "ii_1", amount }] : [] };
+      }
       case "POST portal":
+        this.lastPortal = params.get("configuration");
         return { object: "billing_portal.session", url: `https://billing.stripe.test/${params.get("customer")}` };
       case "POST sessions": {
         const sessionId = this.id("cs");
@@ -204,7 +250,28 @@ export class FakeStripe {
         return this.list(found, params, this.subscriptionJson);
       }
       case "GET subscriptions/:id":
+        if (id === "search") {
+          const query = params.get("query") ?? "";
+          const matches = [...this.subscriptions.values()].filter((s) => query.includes(`'${s.metadata.org_id}'`) && !this.notIndexed.has(s.id));
+          const from = Number(params.get("page") ?? 0);
+          const end = from + Number(params.get("limit") ?? 10);
+          return { object: "search_result", has_more: matches.length > end, next_page: matches.length > end ? String(end) : null, data: matches.slice(from, end).map(this.subscriptionJson) };
+        }
         return this.subscriptionJson(this.subscription(id));
+      case "POST subscriptions/:id": {
+        const subscription = this.subscription(id);
+        const trialEnd = Number(params.get("trial_end"));
+        if (subscription.status === "canceled") throw new StripeError(404, "resource_missing");
+        if (trialEnd <= now() || params.get("proration_behavior") !== "none") throw new StripeError(400, "trial_end_invalid");
+        subscription.status = "trialing";
+        subscription.period_end = trialEnd;
+        for (const [name, value] of params) {
+          const key = /^metadata\[(.+)\]$/.exec(name)?.[1];
+          if (key && value) subscription.metadata[key] = value;
+          else if (key) delete subscription.metadata[key];
+        }
+        return this.subscriptionJson(subscription);
+      }
       case "DELETE subscriptions/:id": {
         const subscription = this.subscription(id);
         if (subscription.status === "canceled") throw new StripeError(404, "resource_missing");
@@ -212,7 +279,7 @@ export class FakeStripe {
         return this.subscriptionJson(subscription);
       }
       case "GET invoices":
-        return this.list([...this.invoices.values()].filter((i) => matches(i.subscription, params.get("subscription"))), params, this.invoiceJson);
+        return this.list([...this.invoices.values()].filter((i) => matches(i.subscription, params.get("subscription")) && matches(this.subscription(i.subscription).customer, params.get("customer")) && matches(i.status, params.get("status"))), params, this.invoiceJson);
       case "POST invoices/:id/void": {
         const invoice = this.invoices.get(id);
         if (invoice?.status !== "open") throw new StripeError(400, "invoice_not_open");
@@ -261,13 +328,18 @@ export class FakeStripe {
 
   private sessionJson = (s: Session) => ({ object: "checkout.session", id: s.id, mode: "subscription", status: s.status, customer: s.customer, success_url: s.success_url, url: s.status === "open" ? s.url : null });
 
+  private portalSettingsJson = (s: PortalSettings) => ({
+    object: "billing_portal.configuration", id: s.id, is_default: s.is_default, metadata: s.metadata,
+    features: { subscription_pause: { enabled: s.canPause }, subscription_update: { enabled: s.canChangePlan, trial_update_behavior: s.onTrial } },
+  });
+
   private subscriptionJson = (s: Subscription) => ({
     object: "subscription", id: s.id, customer: s.customer, status: s.status, metadata: s.metadata, start_date: s.start_date,
-    cancel_at: null, cancel_at_period_end: s.cancel_at_period_end, items: { object: "list", data: [{ id: `si_${s.id}`, price: { id: s.price } }] },
+    cancel_at: null, cancel_at_period_end: s.cancel_at_period_end, items: { object: "list", data: [{ id: `si_${s.id}`, price: { id: s.price }, current_period_end: s.period_end }] },
   });
 
   private invoiceJson = (i: Invoice) => ({
-    object: "invoice", id: i.id, status: i.status, amount_paid: i.status === "paid" ? i.amount : 0,
+    object: "invoice", id: i.id, status: i.status, amount_paid: i.status === "paid" ? i.amount : 0, amount_remaining: i.status === "paid" ? 0 : i.amount,
     // Stripe's own period fields on a subscription invoice look back one period. Only the lines say what was paid for.
     period_start: i.start, period_end: i.start, lines: { object: "list", has_more: false, data: [{ id: `il_${i.id}`, period: { start: i.start, end: i.end } }] },
   });

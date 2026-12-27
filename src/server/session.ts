@@ -1,15 +1,17 @@
 import "server-only";
-import { and, eq, gt, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { AppError } from "@/domain/errors";
+import { can, type Permission } from "@/domain/permissions";
 import type { Actor, ClientActor, StaffActor } from "./actor";
+import { recoverPause } from "./billing/stripe";
 import { auth } from "./auth";
 import { ownerDb } from "./db/client";
 import * as t from "./db/schema";
 
-export type Workspace = { id: string; slug: string; name: string; currency: string; isDemo: boolean; expiresAt: Date | null };
+export type Workspace = { id: string; slug: string; name: string; currency: string; isDemo: boolean; expiresAt: Date | null; /** Null unless it is paused now. */ pausedUntil: Date | null };
 export type Context<A extends Actor = Actor> = { actor: A; workspace: Workspace };
 
 export const getSessionUser = cache(async (): Promise<{ id: string; name: string; email: string } | null> => {
@@ -20,16 +22,20 @@ export const getSessionUser = cache(async (): Promise<{ id: string; name: string
 /** Runs as the owner because no tenant is known yet: this query is what decides the tenant. */
 export async function findContexts(where: SQL): Promise<Context[]> {
   const rows = await ownerDb()
-    .select({ membership: t.memberships, workspace: t.organizations, userName: t.user.name })
+    .select({ membership: t.memberships, workspace: t.organizations, userName: t.user.name, pending: t.subscriptions.pendingPauseId, pausedUntil: t.subscriptions.pausedUntil })
     .from(t.memberships)
     .innerJoin(t.organizations, eq(t.organizations.id, t.memberships.orgId))
     .innerJoin(t.user, eq(t.user.id, t.memberships.userId))
+    .leftJoin(t.subscriptions, and(eq(t.subscriptions.orgId, t.organizations.id), or(isNotNull(t.subscriptions.pendingPauseId), gt(t.subscriptions.pausedUntil, sql`now()`))))
     .where(and(where, isNull(t.memberships.deactivatedAt), or(isNull(t.organizations.expiresAt), gt(t.organizations.expiresAt, sql`now()`))))
     .orderBy(t.memberships.createdAt);
-  return rows.map(({ membership, workspace, userName }) => {
+  for (const row of rows) {
+    if (row.pending) row.pausedUntil = await recoverPause(row.workspace.id).catch(() => row.pausedUntil);
+  }
+  return rows.map(({ membership, workspace, userName, pausedUntil }) => {
     const identity = { userId: membership.userId, userName, membershipId: membership.id, orgId: workspace.id };
     const { id, slug, name, currency, isDemo, expiresAt } = workspace;
-    return { actor: toActor(identity, membership), workspace: { id, slug, name, currency, isDemo, expiresAt } };
+    return { actor: toActor(identity, membership), workspace: { id, slug, name, currency, isDemo, expiresAt, pausedUntil } };
   });
 }
 
@@ -84,5 +90,8 @@ export async function requireClientPage(slug: string): Promise<Context<ClientAct
   const context = await pageContext(slug, "/portal");
   return isClient(context) ? context : redirect(`/w/${slug}`);
 }
+
+/** What the interface offers. The server decides again when it is used. */
+export const mayChange = ({ actor, workspace }: Context, permission: Permission): boolean => workspace.pausedUntil === null && can(actor.role, permission);
 
 export const homeOf = ({ actor, workspace }: Context): string => (actor.role === "client" ? `/portal/${workspace.slug}` : `/w/${workspace.slug}`);

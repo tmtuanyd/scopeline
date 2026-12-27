@@ -5,7 +5,7 @@ import { ownerDb } from "@/server/db/client";
 import { lockFor } from "@/server/db/locks";
 import { organizations, subscriptionRepairs } from "@/server/db/schema";
 import { env, type StripeConfig } from "@/server/env";
-import { byWorthKeeping, isLive, saveSubscription, snapshotOf, stripeClient, type SubscriptionSnapshot } from "./stripe";
+import { byWorthKeeping, isLive, isPaidUp, planOf, saveSubscription, snapshotOf, stripeClient, type SubscriptionSnapshot } from "./stripe";
 
 type Repair = typeof subscriptionRepairs.$inferSelect;
 type Decision = { orgId: string; keep: SubscriptionSnapshot; surplus: SubscriptionSnapshot[] };
@@ -37,9 +37,9 @@ export async function applyRepairs(config: StripeConfig): Promise<RepairReport> 
   const stripe = stripeClient(config, { retries: 2 });
   await closeCheckoutsWithoutCustomer(stripe);
   const { decisions, problems } = await decide(stripe, config);
-  await collect(decisions, problems, (decision) => record(config, decision));
+  await collect(decisions, problems, (decision) => record(stripe, config, decision));
   // Read back from the table, so this run also finishes what an earlier one started.
-  const settlements = await collect(await unfinishedRepairs(), problems, async (repair) => settlementOf(repair, await settle(stripe, repair)));
+  const settlements = await collect(await unfinishedRepairs(), problems, async (repair) => settlementOf(repair, await settle(stripe, config, repair)));
   return { settlements, problems };
 }
 
@@ -66,10 +66,17 @@ async function decide(stripe: Stripe, config: StripeConfig): Promise<{ decisions
   for (const [orgId, group] of doubled) {
     const [keep, ...surplus] = group.toSorted(byWorthKeeping(config));
     if (!exists.has(orgId)) problems.push({ orgId, reason: `The workspace is gone, but ${group.length} subscriptions still charge its customer. Decide by hand whether to end them all.` });
-    else if (keep?.status === "active") decisions.push({ orgId, keep, surplus });
+    else if (keep && boughtCheaperLater(config, keep, surplus)) problems.push({ orgId, reason: "The customer bought the cheaper plan last, perhaps to pay less. Ask which one they want, then end and refund the other in Stripe." });
+    else if (surplus.some((s) => s.status === "trialing")) problems.push({ orgId, reason: "The subscription to end still has paid days from a pause, which a refund by invoice would miss. Settle it by hand." });
+    else if (keep && isPaidUp(keep.status)) decisions.push({ orgId, keep, surplus });
     else problems.push({ orgId, reason: "None of the subscriptions is paid up. Decide by hand which one to keep." });
   }
   return { decisions, problems };
+}
+
+/** The same two purchases as an upgrade by accident, but in the order of someone who wants a smaller plan. */
+function boughtCheaperLater(config: StripeConfig, keep: SubscriptionSnapshot, surplus: SubscriptionSnapshot[]): boolean {
+  return surplus.some((s) => isPaidUp(s.status) && !s.isEnding && s.startedAt > keep.startedAt && planOf(config, s) !== planOf(config, keep));
 }
 
 const unfinishedRepairs = (): Promise<Repair[]> => ownerDb().select().from(subscriptionRepairs).where(isNull(subscriptionRepairs.finishedAt));
@@ -91,22 +98,33 @@ const repairsOf = ({ orgId, keep, surplus }: Decision): Repair[] =>
   surplus.map(({ id }) => ({ subscriptionId: id, orgId, keptSubscriptionId: keep.id, overlapFrom: new Date(keep.startedAt * 1000), createdAt: new Date(), finishedAt: null }));
 
 /** Also points the workspace at the kept subscription, so the webhook of the cancellation does not end its plan. */
-async function record(config: StripeConfig, decision: Decision): Promise<void> {
+async function record(stripe: Stripe, config: StripeConfig, decision: Decision): Promise<void> {
   await ownerDb().transaction(async (tx) => {
     await lockFor(tx, `plan:${decision.orgId}`);
-    await saveSubscription(tx, config, decision.keep);
+    // Read again under the lock: another run may have settled this workspace since, and the customer may have paused.
+    const kept = snapshotOf(await stripe.subscriptions.retrieve(decision.keep.id));
+    if (!kept || !isPaidUp(kept.status)) throw new Error(`${decision.keep.id} was to be kept but is ${kept?.status ?? "gone"} now. Nothing was cancelled.`);
+    await saveSubscription(tx, config, kept);
     await tx.insert(subscriptionRepairs).values(repairsOf(decision)).onConflictDoNothing();
   });
 }
 
-async function settle(stripe: Stripe, repair: Repair): Promise<Refund[]> {
+async function settle(stripe: Stripe, config: StripeConfig, repair: Repair): Promise<Refund[]> {
   const surplus = await stripe.subscriptions.retrieve(repair.subscriptionId);
   if (isLive(surplus.status)) {
+    // A stored decision can predate the pause checks or a change of plan.
+    if (surplus.status === "trialing") throw new Error(`${surplus.id} still has paid days. Settle it by hand.`);
     // Days may have passed since the decision, and the customer may have cancelled the other one themselves.
     const kept = await stripe.subscriptions.retrieve(repair.keptSubscriptionId);
-    if (kept.status !== "active") {
+    if (!isPaidUp(kept.status)) {
       await ownerDb().delete(subscriptionRepairs).where(eq(subscriptionRepairs.subscriptionId, repair.subscriptionId));
       throw new Error(`${kept.id} was to be kept but is ${kept.status} now. Nothing was cancelled.`);
+    }
+    const keep = snapshotOf(kept);
+    const drop = snapshotOf(surplus);
+    if (keep?.orgId !== repair.orgId || drop?.orgId !== repair.orgId ||
+        byWorthKeeping(config)(keep, drop) > 0 || boughtCheaperLater(config, keep, [drop])) {
+      throw new Error(`The decision to cancel ${surplus.id} needs review. Nothing was cancelled.`);
     }
     await stripe.subscriptions.cancel(surplus.id, { prorate: false, invoice_now: false });
   }

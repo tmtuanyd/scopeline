@@ -10,9 +10,9 @@ import { DraftForOverrun } from "@/features/changes/draft-for-overrun";
 import { ArchiveProject } from "./archive-project";
 import { ScopeLanes } from "./scope-lanes";
 
-type Props = { slug: string; currency: string; overview: ProjectOverview; tasks: TaskCard[]; canArchive: boolean; openItemId: string | null; activity: ReactNode };
+type Props = { slug: string; currency: string; overview: ProjectOverview; tasks: TaskCard[]; canArchive: boolean; canDraft: boolean; openItemId: string | null; activity: ReactNode };
 
-export function ProjectOverviewView({ slug, currency, overview, tasks, canArchive, openItemId, activity }: Props) {
+export function ProjectOverviewView({ slug, currency, overview, tasks, canArchive, canDraft, openItemId, activity }: Props) {
   const { project, items, outlook, approvedChanges, finance } = overview;
   const isOpen = project.archivedAt === null;
   const tasksByItem = Map.groupBy(tasks, (task) => task.scopeItemId);
@@ -33,7 +33,7 @@ export function ProjectOverviewView({ slug, currency, overview, tasks, canArchiv
             isAddition: item.changedByVersionId !== null,
             detail: (
               <ItemDetail tasks={tasksByItem.get(item.id) ?? []} price={formatMoney(item.priceMinor, currency)}>
-                {isOpen && needsAttention(assessScope(item).health) && <DraftForOverrun slug={slug} projectId={project.id} scopeItemId={item.id} />}
+                {canDraft && isOpen && needsAttention(assessScope(item).health) && <DraftForOverrun slug={slug} projectId={project.id} scopeItemId={item.id} />}
               </ItemDetail>
             ),
           }))}

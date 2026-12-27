@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppError, ERROR_STATUS } from "@/domain/errors";
 import type { Permission } from "@/domain/permissions";
 import type { StaffActor } from "@/server/actor";
+import { pausedError } from "@/server/db/client";
 import { log } from "@/server/log";
 import { parse } from "@/server/parse";
 import { consumeRateLimit } from "@/server/rate-limit";
@@ -47,6 +48,7 @@ export function defineOperation<P extends z.ZodType = typeof nothing, Q extends 
     async run(request, rawParams) {
       const { keyId, context } = await resolveApiKey(bearerToken(request));
       await consumeRateLimit(`api:${keyId}`, { limit: LIMIT_PER_MINUTE, windowSeconds: 60 });
+      if (definition.method !== "GET" && context.workspace.pausedUntil) throw pausedError();
       const input = {
         // Next.js passes no params to a route without any.
         params: parse(params, rawParams ?? {}) as z.output<P>,

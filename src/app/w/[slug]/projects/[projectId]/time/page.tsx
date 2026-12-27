@@ -3,13 +3,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { formatWeekday } from "@/domain/dates";
 import { formatHours } from "@/domain/duration";
-import { can } from "@/domain/permissions";
 import { pageQuery } from "@/domain/schemas";
 import { DeleteEntry } from "@/features/time/delete-entry";
 import { OpenLogTime } from "@/features/time/open-log-time";
 import { loadOverview, loadTasks } from "@/server/page";
 import { listTime } from "@/server/services/time";
-import { requireStaffPage } from "@/server/session";
+import { mayChange, requireStaffPage } from "@/server/session";
 
 export const metadata: Metadata = { title: "Time" };
 
@@ -18,20 +17,22 @@ type Props = { params: Promise<{ slug: string; projectId: string }>; searchParam
 export default async function TimePage({ params, searchParams }: Props) {
   const { slug, projectId } = await params;
   const { cursor, log } = await searchParams;
-  const { actor } = await requireStaffPage(slug);
+  const context = await requireStaffPage(slug);
+  const { actor } = context;
   const { project, items } = await loadOverview(slug, projectId);
   const base = `/w/${slug}/projects/${projectId}`;
   if (!project.scopeAgreedAt) redirect(base);
   const page = await listTime(actor, { projectId }, pageQuery.parse({ cursor }));
   const days = [...Map.groupBy(page.items, (entry) => entry.spentOn)];
-  const canDelete = (membershipId: string) => project.archivedAt === null && (membershipId === actor.membershipId || can(actor.role, "time:delete_any"));
+  const canLog = project.archivedAt === null && mayChange(context, "time:log");
+  const canDelete = (membershipId: string) => canLog && (membershipId === actor.membershipId || mayChange(context, "time:delete_any"));
   return (
     <div className="max-w-4xl">
-      {log === "1" && !project.archivedAt && <OpenLogTime slug={slug} items={items} tasks={await loadTasks(slug, projectId)} returnTo={`${base}/time`} />}
+      {log === "1" && canLog && <OpenLogTime slug={slug} items={items} tasks={await loadTasks(slug, projectId)} returnTo={`${base}/time`} />}
       {days.length === 0 ? (
         <div className="rounded-xl bg-surface px-6 py-14 text-center ring-1 ring-line">
           <p className="text-lg font-medium">No time logged {cursor ? "before this" : "yet"}</p>
-          {!cursor && <p className="mt-1 text-ink-2">Press L anywhere in this project to log your first hours.</p>}
+          {!cursor && canLog && <p className="mt-1 text-ink-2">Press L anywhere in this project to log your first hours.</p>}
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl bg-surface ring-1 ring-line">

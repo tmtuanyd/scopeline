@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { can } from "@/domain/permissions";
+import { formatDay } from "@/domain/dates";
 import { PLAN_IDS, PLANS } from "@/domain/plans";
+import { PausedPlan, PausePlan } from "@/features/billing/pause-plan";
 import { PlanPicker } from "@/features/billing/plan-picker";
 import { billingFor, getBilling } from "@/server/billing";
 import { requireStaffPage } from "@/server/session";
@@ -16,7 +18,7 @@ export default async function BillingPage({ params, searchParams }: Props) {
   if (!can(actor.role, "billing:manage")) {
     return <p className="text-ink-2">Only an owner of this workspace can see billing.</p>;
   }
-  const { plan, usage, status } = await getBilling(actor);
+  const { plan, usage, status, pausedUntil, nextChargeAt } = await getBilling(actor);
   const isDemoBilling = billingFor(workspace).kind === "demo";
   return (
     <div className="max-w-4xl">
@@ -32,7 +34,15 @@ export default async function BillingPage({ params, searchParams }: Props) {
         <Meter label="Active projects" used={usage.activeProjects} limit={plan.activeProjects} />
         <Meter label="Team seats, with open invites" used={usage.seats} limit={plan.seats} />
       </div>
-      <PlanPicker slug={slug} currentPlan={plan.id} plans={PLAN_IDS.map((id) => PLANS[id])} />
+      {pausedUntil ? (
+        <PausedPlan slug={slug} planName={plan.name} until={pausedUntil} nextChargeAt={nextChargeAt} isDemo={isDemoBilling} />
+      ) : (
+        <>
+          {nextChargeAt && <p className="mt-4 text-ink-2">Your next payment is on {formatDay(nextChargeAt)}.</p>}
+          <PlanPicker slug={slug} currentPlan={plan.id} plans={PLAN_IDS.map((id) => PLANS[id])} />
+          {plan.id !== "solo" && <PausePlan slug={slug} />}
+        </>
+      )}
     </div>
   );
 }

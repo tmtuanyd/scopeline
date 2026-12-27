@@ -439,6 +439,14 @@ export const subscriptions = pgTable("subscriptions", {
   status: text("status").notNull().default("active"),
   stripeCustomerId: text("stripe_customer_id").unique(),
   stripeSubscriptionId: text("stripe_subscription_id").unique(),
+  /** While this lies ahead the workspace can only be read. It ends by the clock, so nothing has to run on that day. */
+  pausedUntil: instant("paused_until"),
+  /** Committed separately before changing Stripe. Cleared after a fresh read under the checkout lock. */
+  pendingPauseId: text("pending_pause_id"),
+  /** Also remember customers whose subscription lost the webhook ranking. */
+  billingCustomers: text("billing_customers").array().notNull().default([]),
+  /** When Stripe charges next. After a pause this is later than the pause's end by the days that were already paid. */
+  nextChargeAt: instant("next_charge_at"),
   updatedAt: instant("updated_at").notNull().defaultNow(),
 });
 

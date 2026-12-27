@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import type { z } from "zod";
 import { AppError } from "@/domain/errors";
 import type { ActionResult } from "@/domain/result";
+import { pausedError } from "./db/client";
 import type { ClientActor, StaffActor } from "./actor";
 import { log } from "./log";
 import { parse } from "./parse";
@@ -30,11 +31,12 @@ export async function toResult<T>(work: () => Promise<T>): Promise<ActionResult<
 type Action<S extends z.ZodType, T> = (slug: string, input: z.input<S>) => Promise<ActionResult<T>>;
 
 function contextAction<A extends StaffActor | ClientActor>(getContext: (slug: string) => Promise<Context<A>>) {
-  return <S extends z.ZodType, T>(schema: S, run: (context: Context<A>, input: z.output<S>) => Promise<T>): Action<S, T> =>
+  return <S extends z.ZodType, T>(schema: S, run: (context: Context<A>, input: z.output<S>) => Promise<T>, { whilePaused = false } = {}): Action<S, T> =>
     async (slug, input) =>
       toResult(async () => {
         const context = await getContext(slug);
         await consumeRateLimit(`write:${context.actor.userId}`, { limit: WRITES_PER_MINUTE, windowSeconds: 60 });
+        if (context.workspace.pausedUntil && !whilePaused) throw pausedError();
         const data = await run(context, parse(schema, input));
         revalidatePath("/", "layout"); // the response carries the page's new state with it
         return data;

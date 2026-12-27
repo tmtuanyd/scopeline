@@ -165,7 +165,7 @@ describe("repair", () => {
     }
     const last = await run(null);
     // Other runs may have left doubles of their own in this sandbox, so only these customers count.
-    for (const line of last.output.split("\n").filter((l) => l.includes("NEEDS A PERSON"))) expect(orgIds).not.toContain(line.split(":")[0]);
+    expect(last.output.split("\n").filter((l) => l.includes("NEEDS A PERSON") && orgIds.some((id) => l.startsWith(id)))).toEqual([]);
     expect(await unfinished()).toBe(0);
     for (const { first, second } of customers) {
       expect((await stripe.subscriptions.retrieve(first.id)).status === "active" ? await refundsOf(second.id) : await refundsOf(first.id)).toEqual([4900]);

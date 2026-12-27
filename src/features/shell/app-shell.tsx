@@ -2,9 +2,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Logo } from "@/components/logo";
 import { ROLE_LABEL } from "@/domain/labels";
+import { PauseNotice } from "@/features/billing/pause-notice";
 import { can } from "@/domain/permissions";
 import type { StaffActor } from "@/server/actor";
-import type { Context } from "@/server/session";
+import { mayChange, type Context } from "@/server/session";
 import type { CommandLink } from "./command-menu";
 import { CommandTrigger } from "./command-trigger";
 import { DemoBanner } from "./demo-banner";
@@ -13,7 +14,8 @@ import { NavLinks, type NavLink } from "./nav-links";
 
 type Props = { context: Context<StaffActor>; projects: { id: string; name: string; clientName: string; isAgreed: boolean }[]; children: ReactNode };
 
-export function AppShell({ context: { actor, workspace }, projects, children }: Props) {
+export function AppShell({ context, projects, children }: Props) {
+  const { actor, workspace } = context;
   const base = `/w/${workspace.slug}`;
   const nav: NavLink[] = [
     { label: "Projects", href: base, match: "exact", section: `${base}/projects` },
@@ -29,11 +31,11 @@ export function AppShell({ context: { actor, workspace }, projects, children }: 
       return [
         overview,
         { group: "Boards", label: `${project.name}: board`, href: `${path}/board` },
-        { group: "Do", label: `Log time on ${project.name}`, href: `${path}/time?log=1`, keywords: "hours timer" },
+        ...(mayChange(context, "time:log") ? [{ group: "Do", label: `Log time on ${project.name}`, href: `${path}/time?log=1`, keywords: "hours timer" }] : []),
         { group: "Do", label: `Review changes to ${project.name}`, href: `${path}/changes`, keywords: "requests change orders" },
       ];
     }),
-    ...(can(actor.role, "project:manage") ? [{ group: "Do", label: "Start a new project", href: `${base}?new=1` }] : []),
+    ...(mayChange(context, "project:manage") ? [{ group: "Do", label: "Start a new project", href: `${base}?new=1` }] : []),
     ...nav.map((link) => ({ group: "Go to", label: link.label, href: link.href })),
     { group: "Go to", label: "API reference", href: "/docs/api" },
   ];
@@ -43,6 +45,7 @@ export function AppShell({ context: { actor, workspace }, projects, children }: 
         Skip to content
       </a>
       <DemoBanner role={actor.role} workspace={workspace} />
+      <PauseNotice context={context} />
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[84rem] flex-wrap items-center gap-x-5 gap-y-1 px-3 py-2 sm:px-6">
           <Link href={base} className="flex items-center gap-2.5">

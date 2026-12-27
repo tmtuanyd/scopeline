@@ -5,7 +5,7 @@ import { AppError } from "@/domain/errors";
 import type * as s from "@/domain/schemas";
 import type { StaffActor } from "@/server/actor";
 import { authorize } from "@/server/authorize";
-import { ownerDb, withActor } from "@/server/db/client";
+import { isPaused, ownerDb, shareWorkspace, withActor } from "@/server/db/client";
 import { apiKeys, memberships } from "@/server/db/schema";
 import { findContexts, type Context } from "@/server/session";
 import { hashToken, newToken } from "@/server/tokens";
@@ -48,6 +48,14 @@ export async function resolveApiKey(token: string): Promise<{ keyId: string; con
   const [context] = await findContexts(eq(memberships.id, key.membershipId));
   if (!context || context.actor.role === "client") throw invalid;
   // At most one write a minute per key: enough to spot an unused key.
-  await ownerDb().update(apiKeys).set({ lastUsedAt: sql`now()` }).where(and(eq(apiKeys.id, key.id), sql`${apiKeys.lastUsedAt} is null or ${apiKeys.lastUsedAt} < now() - interval '1 minute'`));
+  if (!context.workspace.pausedUntil) {
+    await ownerDb().transaction(async (tx) => {
+      await shareWorkspace(tx, context.actor.orgId);
+      await tx.update(apiKeys).set({ lastUsedAt: sql`now()` }).where(and(
+        eq(apiKeys.id, key.id), sql`not ${isPaused(context.actor.orgId)}`,
+        sql`(${apiKeys.lastUsedAt} is null or ${apiKeys.lastUsedAt} < now() - interval '1 minute')`,
+      ));
+    });
+  }
   return { keyId: key.id, context: { actor: context.actor, workspace: context.workspace } };
 }

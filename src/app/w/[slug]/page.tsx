@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { can } from "@/domain/permissions";
 import { DecisionList } from "@/features/changes/decision-list";
 import { NewProject } from "@/features/scope/new-project";
 import { ProjectList } from "@/features/scope/project-list";
 import { listClients, listProjects } from "@/server/services/projects";
 import { listDecisions } from "@/server/services/requests";
 import { loadActiveProjects } from "@/server/page";
-import { requireStaffPage } from "@/server/session";
+import { mayChange, requireStaffPage } from "@/server/session";
 
 export const metadata: Metadata = { title: "Projects" };
 
@@ -16,10 +15,11 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ show?:
 export default async function ProjectsPage({ params, searchParams }: Props) {
   const { slug } = await params;
   const query = await searchParams;
-  const { actor, workspace } = await requireStaffPage(slug);
+  const context = await requireStaffPage(slug);
+  const { actor, workspace } = context;
   const isArchive = query.show === "archived";
   const projects = isArchive ? await listProjects(actor, { archived: true }) : await loadActiveProjects(slug);
-  const canManage = can(actor.role, "project:manage");
+  const canManage = mayChange(context, "project:manage");
   return (
     <>
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">

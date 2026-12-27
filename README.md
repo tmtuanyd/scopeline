@@ -45,7 +45,8 @@ Pages, server actions and API routes are thin. They call one service layer, whic
 | [Optimistic moves as a list replayed over the server's order](docs/adr/0003-optimistic-board.md) | A reducer to own instead of a library's cache |
 | [Webhooks as signals, with state read from Stripe](docs/adr/0004-billing-webhooks.md) | An extra request while a transaction is open |
 | [A private copy of the demo per visitor](docs/adr/0005-private-demo.md) | About 140 rows per visit, and a cleanup job |
-| [One subscription per workspace, checked with Stripe](docs/adr/0006-one-subscription.md), and a repair for those who paid twice | Up to five requests to Stripe while a lock is held |
+| [One subscription per workspace, checked with Stripe](docs/adr/0006-one-subscription.md), and a repair for those who paid twice | Stripe requests under a lock, including checks for earlier customers |
+| [A pause that moves the next charge](docs/adr/0007-pause.md), and read-only transactions meanwhile | Stripe calls the time without charges a trial |
 
 ## Checks
 

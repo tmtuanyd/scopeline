@@ -1,20 +1,19 @@
 import type { ReactNode } from "react";
 import { formatDay } from "@/domain/dates";
-import { can } from "@/domain/permissions";
 import { QuickActions } from "@/features/board/quick-actions";
 import { NavLinks } from "@/features/shell/nav-links";
 import { loadActiveProjects, loadOverview, loadTasks, loadTeam } from "@/server/page";
-import { requireStaffPage } from "@/server/session";
+import { mayChange, requireStaffPage } from "@/server/session";
 
 type Props = { params: Promise<{ slug: string; projectId: string }>; children: ReactNode };
 
 export default async function ProjectLayout({ params, children }: Props) {
   const { slug, projectId } = await params;
-  const { actor } = await requireStaffPage(slug);
+  const context = await requireStaffPage(slug);
   const { project, items } = await loadOverview(slug, projectId);
   const summary = (await loadActiveProjects(slug)).find((candidate) => candidate.id === project.id);
   const base = `/w/${slug}/projects/${project.id}`;
-  const canWork = project.scopeAgreedAt !== null && project.archivedAt === null && can(actor.role, "task:manage");
+  const canWork = project.scopeAgreedAt !== null && project.archivedAt === null && mayChange(context, "task:manage");
   return (
     <>
       <header className="mb-5">

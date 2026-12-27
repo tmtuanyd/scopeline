@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PAUSE_MONTHS } from "./pause";
 import { PLAN_IDS } from "./plans";
 import { TASK_STATUSES } from "./forecast";
 
@@ -84,5 +85,7 @@ export const memberRef = z.object({ membershipId: id });
 export const setCostRateInput = z.object({ membershipId: id, hourlyMinor: money });
 
 export const changePlanInput = z.object({ plan: z.enum(PLAN_IDS) });
+export const pausePlanInput = z.object({ months: z.literal(PAUSE_MONTHS) });
+export const resumePlanInput = z.object({});
 export const createApiKeyInput = z.object({ name: z.string().trim().min(1, "Name the key").max(60) });
 export const apiKeyRef = z.object({ apiKeyId: id });
