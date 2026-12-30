@@ -30,6 +30,8 @@ function createAuth() {
   return betterAuth({
     appName: "Scopeline",
     baseURL: env().APP_URL,
+    // The app answers on both addresses, and links to the first one are already out there.
+    trustedOrigins: ["https://scopeline.swellmade.dev", "https://scopeline-seven.vercel.app"],
     secret: env().BETTER_AUTH_SECRET,
     database: drizzleAdapter(ownerDb(), {
       provider: "pg",
